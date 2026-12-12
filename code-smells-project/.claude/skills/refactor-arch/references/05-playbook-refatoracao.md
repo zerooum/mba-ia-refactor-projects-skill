@@ -763,6 +763,8 @@ Toda rota listada no AP-05 entra em exatamente uma classe. A classificação vai
 
 Regra para dúvida: lê dado pessoal de outro usuário, movimenta dinheiro, muda estado de outro usuário ou destrói dado → não é pública.
 
+**Coerência por recurso.** Classifique o *recurso*, não a rota solta. Quando um recurso tem dono (`task.user_id`, `pedido.usuario_id`, o próprio `/users/<id>`), **toda escrita nele** — `PUT`, `PATCH` e `DELETE` — recebe a mesma classe, no mínimo "dono ou admin". Editar é tão destrutivo quanto apagar: dá para esvaziar, reatribuir ou corromper o recurso. `DELETE` restrito ao dono com `PUT` aberto a qualquer autenticado é IDOR, e o AP-05 fica **não resolvido**. Leitura pode ser mais aberta que escrita (ex.: tasks visíveis ao time), nunca o contrário. Antes de fechar a matriz, agrupe as linhas por recurso e confira que os métodos de escrita estão na mesma classe.
+
 ### 2. Emita a credencial no login
 
 **Depois — Flask** (`itsdangerous` já vem com o Flask: nada a instalar)
@@ -879,6 +881,7 @@ Registre no relatório como BC `[obrigatório — fecha AP-05]`: status antes �
 **Cuidados**
 - **Chave nova no JSON do login não é breaking change** — é aditiva. O que é breaking: rota antes aberta passando a responder 401/403. Esse BC é `[obrigatório]` porque fecha um CRITICAL.
 - **Todas as rotas do finding.** Guard só nas `/admin/*` deixa o AP-05 **não resolvido**. Confira rota a rota contra a tabela de classificação.
+- **Mesma checagem de dono para todas as escritas do recurso.** Quando a posse só é conhecida depois de carregar o registro (`task.user_id`), a checagem fica no serviço, num helper único (`_ensure_owner_or_admin(recurso, ator)`) chamado por update **e** delete — não duplicada, nem esquecida em um dos dois.
 - O segredo de assinatura vem de env (T-01), com placeholder `CHANGE_ME` no `.env.example`. Token tem expiração (`TOKEN_MAX_AGE`, constante nomeada).
 - Nunca token fixo, sequencial ou derivado só do id. Nunca comparar assinatura com `==` (use `timingSafeEqual` / a lib).
 - **Papel nunca vem do body de um cadastro público.** Se o cadastro aceita `tipo`/`role`, só um admin autenticado pode atribuir papel diferente do padrão.
@@ -888,7 +891,7 @@ Registre no relatório como BC `[obrigatório — fecha AP-05]`: status antes �
 
 **Validar:**
 - Anônimo em cada rota não pública → `401`.
-- Usuário comum em rota de admin → `403`; usuário comum em recurso de outro usuário → `403`.
+- Usuário comum em rota de admin → `403`; usuário comum em recurso de outro usuário → `403` em **cada** método de escrita (`PUT`/`PATCH`/`DELETE`).
 - Admin em todas as rotas → status do baseline (exceto outros BCs aprovados).
 - Rota removida → `404`; `rg -n "execute\((request|req|dados|data|body)" src` vazio.
 - `rg -n "fake-jwt|token\s*=\s*f?['\"]" src` vazio.

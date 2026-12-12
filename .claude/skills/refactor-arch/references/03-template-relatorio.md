@@ -200,6 +200,7 @@ Nas linhas CRITICAL e HIGH, as palavras "parcial" e "residual" não existem: o f
 | Recommendation do AP-05 protege só parte das rotas listadas ("as demais exigem credencial, trabalho separado") | Recomendação cobre todas as rotas do finding via T-16: o `/login` passa a emitir credencial e cada rota recebe o guard da sua classe |
 | Endpoint de SQL/código livre com recomendação "exigir admin" | Recomendação é remover a rota (BC obrigatório) |
 | BC necessário para fechar CRITICAL/HIGH marcado como opcional | Tag `[obrigatório — fecha AP-xx]` |
+| Matriz do AP-05 com `DELETE /recurso/<id>` em "dono ou admin" e `PUT /recurso/<id>` em "autenticado" | Escritas no mesmo recurso ficam na mesma classe (T-16 → Coerência por recurso) |
 | "AP-16 parcial" / "AP-05 residual" no resultado da Fase 3 | CRITICAL/HIGH é resolvido ou não resolvido. Parcial = não resolvido |
 | Só salvar o arquivo, sem dizer nada no terminal | O terminal recebe sumário + índice + caminho do arquivo |
 | Seção de deprecated omitida quando nada foi achado | Escreva "Nenhuma API deprecated encontrada" — omitir esconde se a checagem rodou |

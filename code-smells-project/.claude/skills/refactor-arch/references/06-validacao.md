@@ -61,12 +61,14 @@ bash .claude/skills/refactor-arch/scripts/smoke.sh .refactor-arch/depois
 
 O script lê `.refactor-arch/rotas.tsv` e grava, por rota, um `.status` (código HTTP) e um `.body`.
 
+Para comparar duas saídas use `scripts/compare.sh` — **não** `diff -r --include` (o GNU diff não tem `--include` e o comando falha). O script lista cada rota divergente (`DIFF <rota>: <antes> -> <depois>`) e sai com código 1 se houver divergência.
+
 Variáveis: `BASE_URL` (padrão `http://localhost:5000`), `ROTAS` (padrão `.refactor-arch/rotas.tsv`), `SMOKE_HEADER` (opcional: um header enviado em todas as requisições, ex. `Authorization: Bearer <token>`).
 
 ### Comparar
 
 ```bash
-diff -r .refactor-arch/baseline .refactor-arch/depois --include='*.status' && echo "SMOKE OK"
+bash .claude/skills/refactor-arch/scripts/compare.sh .refactor-arch/baseline .refactor-arch/depois && echo "SMOKE OK"
 ```
 
 **Zero divergência de status é obrigatório.** Divergência tem exatamente dois desfechos: é regressão (conserte) ou é melhoria intencional já registrada como breaking change no relatório (documente no resultado final). Não existe terceira opção.
@@ -87,14 +89,14 @@ TOKEN_ADMIN=$(curl -s -X POST "$BASE_URL/<rota de login>" -H 'Content-Type: appl
 SMOKE_HEADER="Authorization: Bearer $TOKEN_ADMIN" \
   bash .claude/skills/refactor-arch/scripts/smoke.sh .refactor-arch/depois
 
-diff -r .refactor-arch/baseline .refactor-arch/depois-anon --include='*.status'
-diff -r .refactor-arch/baseline .refactor-arch/depois      --include='*.status'
+bash .claude/skills/refactor-arch/scripts/compare.sh .refactor-arch/baseline .refactor-arch/depois-anon   # divergências esperadas: só rotas do BC de auth
+bash .claude/skills/refactor-arch/scripts/compare.sh .refactor-arch/baseline .refactor-arch/depois        # esperado: zero, exceto outros BCs
 ```
 
 Critérios:
 - **Passada anônima:** toda rota não pública do finding AP-05 responde `401`. Cada divergência tem que ser uma rota listada no BC de autenticação; rota pública divergindo é regressão.
 - **Passada com admin:** status idêntico ao baseline, exceto outros BCs aprovados (ex.: rota de SQL livre removida → `404`).
-- Para rotas "dono ou admin", teste à mão com um token de usuário comum: recurso próprio → status do baseline; recurso alheio → `403`.
+- Para rotas "dono ou admin", teste à mão com um token de usuário comum: recurso próprio → status do baseline; recurso alheio → `403`. Teste **cada método de escrita** do recurso (`PUT`, `PATCH`, `DELETE`): todos têm que dar `403` em recurso alheio.
 - Se o login, o cadastro ou um `DELETE` do smoke alteram o usuário admin, ordene `rotas.tsv` para que isso aconteça por último — o mesmo cuidado já usado com rotas destrutivas.
 
 ---
@@ -119,7 +121,7 @@ Sem exceção, ao fim de cada onda da Fase 3:
 1. Derrube a app
 2. Suba de novo
 3. Rode o smoke em diretório próprio (`.refactor-arch/onda-<n>`)
-4. `diff` contra o baseline
+4. `scripts/compare.sh` contra o baseline
 
 Da onda que aplica a T-16 em diante, os passos 3–4 viram as duas passadas de "Smoke autenticado" (anônimo + `SMOKE_HEADER` de admin).
 

@@ -88,7 +88,7 @@ Lógica: liste as rotas, liste os guards. Rota sensível sem guard é finding. *
 Casos agravantes: endpoint que executa SQL arbitrário; endpoint que apaga o banco; `DELETE /users/:id` sem checar identidade (IDOR); token fixo ou previsível (`fake-jwt-token-<id>`) que nunca é validado.
 Faz parte do finding: `/login` que não emite credencial nenhuma (sem ela, não há como proteger as rotas — e isso não é motivo para deixá-las abertas).
 **Endpoint que executa SQL ou código vindo da requisição não se resolve com guard:** a correção é remover a rota (BC obrigatório). Registre isso na Recommendation.
-A Recommendation cobre **todas** as rotas listadas, classificadas pela matriz da T-16 (pública · autenticado · dono-ou-admin · admin · remover). Proteger só parte delas deixa o finding não resolvido.
+A Recommendation cobre **todas** as rotas listadas, classificadas pela matriz da T-16 (pública · autenticado · dono-ou-admin · admin · remover). Proteger só parte delas deixa o finding não resolvido. Escritas no mesmo recurso (`PUT`/`PATCH`/`DELETE /tasks/<id>`) ficam na mesma classe: apagar exigir dono e editar não é IDOR.
 → **T-16** (emitir e exigir credencial)
 
 ### AP-06 — Dado sensível vazado na resposta

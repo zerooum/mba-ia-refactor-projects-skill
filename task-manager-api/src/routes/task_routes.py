@@ -32,7 +32,7 @@ def make_task_routes(task_service):
     @bp.route('/tasks/<int:task_id>', methods=['PUT'])
     @require_auth
     def update_task(task_id):
-        task = task_service.update_task(task_id, request.get_json())
+        task = task_service.update_task(task_id, request.get_json(), g.current_user)
         log.info("Task atualizada: %s", task.id)
         return jsonify(task.to_dict()), 200
 

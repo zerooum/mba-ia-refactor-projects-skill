@@ -244,7 +244,8 @@ refactor-arch/
 │   ├── 05-playbook-refatoracao.md        # 16 transformações com código antes/depois
 │   └── 06-validacao.md                   # como subir a app, rodar o smoke e comparar
 └── scripts/
-    └── smoke.sh                          # chama todas as rotas e grava o status de cada uma (SMOKE_HEADER opcional para credencial)
+    ├── smoke.sh                          # chama todas as rotas e grava o status de cada uma (SMOKE_HEADER opcional para credencial)
+    └── compare.sh                        # compara os .status de duas execuções do smoke, rota a rota
 ```
 
 **SKILL.md como roteiro, referências como conhecimento.** O `SKILL.md` diz *o que* fazer e em que ordem. O *como* fica nos arquivos de referência. Cada referência é lida só no início da fase que a usa.
@@ -283,7 +284,7 @@ Além da lista, o catálogo traz:
 - **Sinais de detecção cobrem várias sintaxes.** Os comandos `rg` do catálogo pegam concatenação com `+`, f-string do Python e template literal do JS no mesmo padrão.
 - **Estrutura alvo por stack, com fallback genérico.** `04-guidelines-mvc.md` define a estrutura para Flask, Express e uma versão genérica (`config · models · controllers · views/routes · middlewares · infra`).
 - **Receita por nível de organização, não por linguagem.** A Fase 1 classifica o projeto como monolito flat, camadas nominais ou camadas reais, e a Fase 3 aplica a receita do nível. Um projeto Flask flat e um Express flat recebem o mesmo tratamento.
-- **Validação por HTTP.** O `smoke.sh` usa só `curl` e um `rotas.tsv` montado na Fase 1. Não depende de suíte de testes nem da linguagem do projeto.
+- **Validação por HTTP.** O `smoke.sh` usa só `curl` e um `rotas.tsv` montado na Fase 1, e o `compare.sh` só `bash`. Não depende de suíte de testes nem da linguagem do projeto.
 - **Prova prática:** a pasta da skill foi copiada sem nenhuma alteração para os 3 projetos (`diff -r` entre as cópias é vazio) e rodou em Python/Flask com `sqlite3` puro, em Node/Express com callbacks e em Python/Flask com SQLAlchemy.
 
 ### Desafios encontrados
@@ -315,29 +316,41 @@ Além da lista, o catálogo traz:
 - O `smoke.sh` ganhou `SMOKE_HEADER`, e a validação depois da T-16 roda duas passadas: anônima (rotas protegidas → 401) e com token de admin (status igual ao baseline).
 - Novas racionalizações proibidas cobrem exatamente os atalhos tomados ("protejo só `/admin/*`, o resto é trabalho separado", "a política de senha muda o contrato").
 
+Duas regras complementam essa correção:
+- **Coerência por recurso.** Na matriz da T-16, `PUT`, `PATCH` e `DELETE` do mesmo recurso ficam na mesma classe de permissão. Editar o recurso de outro usuário é IDOR tanto quanto apagá-lo, e a checagem de dono fica num helper único chamado por update e delete. No `task-manager-api`, isso deixa editar e apagar task restritos ao responsável ou admin (`TaskService._ensure_owner_or_admin`).
+- **Comparação portátil.** O GNU diff não tem `--include`, então `diff -r --include='*.status'` não serve para comparar duas execuções do smoke. A skill traz `scripts/compare.sh`, que lista cada rota divergente e sai com código 1 se houver diferença.
+
+No estado final dos 3 projetos, todos os findings CRITICAL/HIGH estão fechados.
+
 ---
 
 ## Resultados
 
 ### Resumo das auditorias
 
-Relatórios completos em `<projeto>/reports/audit-<projeto>.md`.
+Relatórios completos em `reports/audit-project-{1,2,3}.md` (cópias de `<projeto>/reports/audit-<projeto>.md`). Números da segunda execução, com a skill corrigida (Desafio 7).
 
 | Projeto | Stack detectada | Arquivos / LOC | Endpoints | CRITICAL | HIGH | MEDIUM | LOW | Total |
 |---|---|---|:-:|:-:|:-:|:-:|:-:|:-:|
 | `code-smells-project` | Python 3 + Flask 3.1.1 + `sqlite3` cru | 4 / 780 | 19 | 6 | 7 | 4 | 2 | **19** |
-| `ecommerce-api-legacy` | Node.js 22 + Express 4.22.1 + `sqlite3` 5.1.7 | 3 / 180 | 3 | 6 | 6 | 4 | 2 | **18** |
-| `task-manager-api` | Python 3 + Flask 3.0.0 + Flask-SQLAlchemy 3.1.1 | 14 / 1158 | 22 | 4 | 6 | 4 | 3 | **17** |
+| `ecommerce-api-legacy` | Node.js 22 + Express 4.22.1 + `sqlite3` 5.1.7 | 3 / 180 | 3 | 6 | 7 | 2 | 2 | **17** |
+| `task-manager-api` | Python 3 + Flask 3.0.0 + Flask-SQLAlchemy 3.1.1 | 15 / 1158 | 22 | 4 | 4 | 4 | 3 | **15** |
 
-Comparado à análise manual (16 / 16 / 15), a skill encontrou mais findings em todos os projetos. A diferença vem principalmente de anti-patterns que a análise manual não separou: acoplamento sem injeção de dependência (AP-08), camada pulada (AP-10), configuração insegura (AP-19) e dependências com vulnerabilidade conhecida (AP-18).
+Comparado à análise manual (16 / 16 / 15), a skill encontrou mais findings nos projetos 1 e 2 e o mesmo número no 3. A contagem não é 1 para 1: a skill agrupa ocorrências do mesmo anti-pattern em um finding (ex.: no projeto 3, camada pulada e fat controller viraram um finding só) e separa anti-patterns que a análise manual juntou, como acoplamento sem injeção de dependência (AP-08), camada pulada (AP-10) e configuração insegura (AP-19). Os promovidos a HIGH (AP-16 e AP-19 no projeto 2, AP-16 nos projetos 1 e 3) atingem login, cadastro de senha ou pagamento.
 
 Situação dos findings após a Fase 3:
 
-| Projeto | Resolvidos | Parciais / residuais |
-|---|:-:|---|
-| `code-smells-project` | 16/19 | AP-05 (só `/admin/*` ganhou guard), AP-16 (formato de email e política de senha), AP-19 (rate limit e paginação) — todos mudariam o contrato e não foram aprovados |
-| `ecommerce-api-legacy` | 17/18 | AP-18 — 7 vulnerabilidades na cadeia de build do `sqlite3@5` só saem com o major `sqlite3@6` |
-| `task-manager-api` | 14/17 | AP-16 (senha de 4 caracteres, regex de email), AP-19 (paginação, rate limit), AP-02 LOW (escape de `%`/`_` no LIKE) |
+| Projeto | CRITICAL | HIGH | MEDIUM | LOW | Pendências |
+|---|:-:|:-:|:-:|:-:|---|
+| `code-smells-project` | 6/6 | 7/7 | 3/4 | 2/2 | AP-19 (MEDIUM): CORS `*` por padrão (configurável), sem paginação (BC-5 opcional, recusado), `/health` ainda conta as tabelas |
+| `ecommerce-api-legacy` | 6/6 | 7/7 | 2/2 | 2/2 | nenhuma |
+| `task-manager-api` | 4/4 | 4/4 | 4/4 | 3/3 | nenhuma |
+
+Os dois erros apontados na correção da primeira execução estão fechados:
+- **AP-05 no projeto 1:** o `/login` emite token assinado; as 11 rotas sensíveis exigem credencial (admin, dono-ou-admin ou autenticado, conforme a matriz da T-16), e `POST /admin/query`, que executava SQL livre, foi **removida** (404).
+- **AP-16 no projeto 3:** senha com menos de 8 caracteres responde 400 no cadastro e na troca de senha.
+
+Breaking changes aplicados: projeto 1 BC-1 a BC-4 (BC-5 recusado); projeto 2 BC-1 a BC-4; projeto 3 BC-1 a BC-5.
 
 ### Estrutura antes e depois
 
@@ -345,15 +358,14 @@ Situação dos findings após a Fase 3:
 
 ```
 ANTES                         DEPOIS
-app.py          (88)          app.py                  # launcher: python app.py continua valendo
-controllers.py  (292)         src/
-database.py     (86)          ├── app.py              # create_app (composition root)
-models.py       (314)         ├── config/settings.py
-                              ├── infra/              # database, schema, notificador
-                              ├── models/             # entidades + *_repository + errors
+app.py          (88)          src/
+controllers.py  (292)         ├── app.py              # create_app (composition root) + entrypoint
+database.py     (86)          ├── config/settings.py
+models.py       (314)         ├── infra/              # database, schema, notificador
+                              ├── models/             # entidades + *_repository + constantes + errors
                               ├── controllers/        # pedido, produto, usuario, relatorio, sistema
-                              ├── views/              # *_routes + serializers
-                              └── middlewares/        # auth (X-Admin-Token), error_handler
+                              ├── views/              # *_routes + serializers + validators
+                              └── middlewares/        # auth (token assinado + guards), error_handler
 ```
 
 **2. ecommerce-api-legacy** — God Class → camadas em `src/`
@@ -364,12 +376,14 @@ src/app.js         (14)       src/
 src/AppManager.js  (141)      ├── app.js              # entrypoint + composition root
 src/utils.js       (25)       ├── config/index.js     # tudo via env
                               ├── infra/              # db (promises + transação), schema, seed,
-                              │                       # password, paymentGateway, cache, logger
-                              ├── models/             # user, course, enrollment, auditLog,
+                              │                       # password, paymentGateway, cache, logger,
+                              │                       # token (HMAC assinado)
+                              ├── models/             # user, course, enrollment, payment, auditLog,
                               │                       # financialReport (1 JOIN), constants, errors
-                              ├── controllers/        # checkout, financialReport, user
-                              ├── routes/             # checkout, admin, user + serializers
-                              └── middlewares/        # auth, validate, rateLimit, asyncHandler, errorHandler
+                              ├── controllers/        # auth, checkout, financialReport, user
+                              ├── routes/             # auth, checkout, admin, user + validators
+                              └── middlewares/        # auth, validate, rateLimit, securityHeaders,
+                                                      # asyncHandler, errorHandler
 ```
 
 **3. task-manager-api** — camadas nominais → camadas reais em `src/`
@@ -383,12 +397,11 @@ routes/      (task 299, user 211,       ├── config/settings.py
 services/    (notification: nunca       ├── models/        # entidades + *_repository + constants + errors
               importado)                ├── services/      # task, user, category, report, auth
 utils/helpers.py (quase nada usado)     ├── routes/        # task, user, category, report, health
-                                        │                  # (finas: 17-53 linhas) + serializers + params
-                                        ├── middlewares/   # auth (token assinado), error_handler
-                                        └── utils/helpers.py
+                                        │                  # (finas: 17-62 linhas) + serializers + params
+                                        └── middlewares/   # auth (token assinado), rate_limit, error_handler
 ```
 
-As rotas de categoria saíram do blueprint de relatórios, `NotificationService`, `marshmallow` e `requests` foram removidos, e `is_overdue`/`validate_*`/`is_admin` passaram a ser usados.
+As rotas de categoria saíram do blueprint de relatórios. `NotificationService` e `utils/helpers.py` (nunca usados) foram removidos, assim como `marshmallow` e `requests` do `requirements.txt`, e `is_overdue`/`validate_*`/`is_admin` passaram a ser a única implementação da regra.
 
 ### Checklist de validação
 
@@ -400,13 +413,13 @@ Legenda: `[x]` verificado · `[!]` verificado com ressalva.
 | Linguagem detectada corretamente | [x] | [x] | [x] |
 | Framework detectado corretamente | [x] | [x] | [x] |
 | Domínio da aplicação descrito corretamente | [x] e-commerce | [x] LMS de cursos pagos | [x] gerenciador de tarefas |
-| Número de arquivos analisados condiz com a realidade | [x] 4 | [x] 3 | [!] 14 (são 15 `.py`; LOC 1158 bate) |
+| Número de arquivos analisados condiz com a realidade | [x] 4 | [x] 3 | [x] 15 |
 | **Fase 2 — Auditoria** | | | |
 | Relatório segue o template definido nos arquivos de referência | [x] | [x] | [x] |
 | Cada finding tem arquivo e linhas exatos | [x] | [x] | [x] |
 | Findings ordenados por severidade (CRITICAL → LOW) | [x] | [x] | [x] |
-| Mínimo de 5 findings identificados | [x] 19 | [x] 18 | [x] 17 |
-| Detecção de APIs deprecated incluída (se aplicável) | [x] nenhuma API; deps vulneráveis | [x] | [x] |
+| Mínimo de 5 findings identificados | [x] 19 | [x] 17 | [x] 15 |
+| Detecção de APIs deprecated incluída (se aplicável) | [x] nenhuma API de runtime; concatenação → f-string | [x] | [x] |
 | Skill pausa e pede confirmação antes da Fase 3 | [x] | [x] | [x] |
 | **Fase 3 — Refatoração** | | | |
 | Estrutura de diretórios segue padrão MVC | [x] | [x] | [x] |
@@ -415,83 +428,78 @@ Legenda: `[x]` verificado · `[!]` verificado com ressalva.
 | Views/Routes separadas para visualização ou roteamento | [x] `views/` | [x] `routes/` | [x] `routes/` |
 | Controllers concentram o fluxo da aplicação | [x] | [x] | [x] papel exercido por `services/` |
 | Error handling centralizado | [x] | [x] | [x] |
-| Entry point claro | [!] `src/app.py` + launcher na raiz | [x] `npm start` → `src/app.js` | [x] `src/app.py` |
+| Entry point claro | [x] `python src/app.py` | [x] `npm start` → `src/app.js` | [x] `python src/app.py` |
 | Aplicação inicia sem erros | [x] | [x] | [x] |
-| Endpoints originais respondem corretamente | [x] 30/33 + 3 intencionais | [x] 7/9 + 2 intencionais | [x] 65/65 |
+| Endpoints originais respondem corretamente | [x] 27/28 com token de admin + 1 intencional (rota de SQL livre removida) | [x] 7/7 com token de admin | [x] 34/34 com token de admin |
+| Rotas sensíveis exigem credencial (sem token) | [x] 17 → 401, 1 → 404 | [x] 2 → 401 | [x] 26 → 401 |
 
-Checagens finais do `06-validacao.md`, rodadas nos 3 `src/`: nenhum segredo literal, nenhuma query concatenada, nenhum `except:`/`catch {}` vazio, nenhuma rota/controller acessando o banco e nenhum model usando objetos HTTP. O único resultado do grep de API deprecated é uma docstring em `task-manager-api/src/utils/helpers.py:8` que menciona `datetime.utcnow()`.
+Checagens finais do `06-validacao.md`, rodadas nos 3 `src/`: nenhum segredo literal, nenhuma query concatenada, nenhum `except:`/`catch {}` vazio, nenhuma rota/controller acessando o banco e nenhum model usando objetos HTTP. O único resultado do grep de API deprecated é uma docstring em `task-manager-api/src/models/clock.py:5` que menciona `datetime.utcnow()`. O grep de SQL montado com f-string marca `code-smells-project/src/models/produto_repository.py:19`, mas a f-string só monta a lista de placeholders `?` (`IN (?, ?, ...)`): os valores vão como parâmetros.
 
 ### Logs das aplicações após a refatoração
 
-Execução de 2026-10-12, com banco limpo, comparando o `.status` de cada requisição com o baseline gravado na Fase 1 (antes de qualquer alteração).
+Execução de 2026-12-12, cada projeto numa cópia limpa (`git archive`), com banco recriado e a app iniciada **fora** da raiz do projeto. O smoke usa o `rotas.tsv` e o baseline gravados pela skill na Fase 1 e roda duas vezes: sem credencial e com o token de admin obtido no login (`SMOKE_HEADER`). A comparação é feita pelo `compare.sh`.
 
-**code-smells-project** — `bash .refactor-arch/run-smoke.sh .refactor-arch/readme-final app.py`
+**code-smells-project** — `python src/app.py`
 
 ```
-INFO __main__: Servidor iniciado em http://0.0.0.0:5000
- * Serving Flask app 'src.app'
+INFO __main__: Servidor iniciado em http://127.0.0.1:5101
  * Debug mode: off
-...
-ok     200  /relatorios/vendas                            GET
-ok     401  /admin/query                                  POST
-ok     200  /produtos/11                                  DELETE
-ok     404  /produtos/9999                                DELETE
-ok     401  /admin/reset-db                               POST
----
-rotas: 33 | respondeu: 33 | falhou (5xx/conexao): 0
 
-diff contra baseline:
-DIVERGE 029-POST-admin-query.status: 200 -> 401      # BC-3 aprovado no GATE
-DIVERGE 030-POST-admin-query.status: 400 -> 401      # BC-3
-DIVERGE 033-POST-admin-reset-db.status: 200 -> 401   # BC-3
+# com token de admin
+DIFF 027-POST-admin-query: 200 -> 404          # BC-2: rota de SQL livre removida
+rotas: 28 | iguais: 27 | divergentes: 1
+
+# sem credencial
+DIFF 007-GET-usuarios: 200 -> 401              # BC-1
+DIFF 010-POST-produtos: 201 -> 401
+DIFF 016-POST-pedidos: 201 -> 401
+DIFF 020-PUT-pedidos-1-status: 200 -> 401
+DIFF 025-DELETE-produtos-11: 200 -> 401
+DIFF 027-POST-admin-query: 200 -> 404          # BC-2
+DIFF 028-POST-admin-reset-db: 200 -> 401
+...                                            # 18 divergências, todas rotas do BC-1/BC-2
+rotas: 28 | iguais: 10 | divergentes: 18
 ```
 
-**ecommerce-api-legacy** — mesmo smoke, com `Authorization: Bearer $ADMIN_TOKEN`
+Verificado em execução: cliente em rota de admin → 403; cliente lendo usuário ou pedidos de outro → 403; cliente criando pedido em nome de outro → 403; token forjado → 401; cadastro com `"tipo":"admin"` cria cliente; senha de 4 caracteres → 400; `quantidade: -5` → 400; SQL injection no login → 401.
+
+**ecommerce-api-legacy** — `node src/app.js`
 
 ```
-> node src/app.js
-Frankenstein LMS rodando na porta 3000...
-Processando cartão ****4444                 # antes: número completo + chave do gateway
-ok     200  /api/checkout                                 POST
-ok     200  /api/checkout                                 POST
-ok     400  /api/checkout                                 POST
-ok     404  /api/checkout                                 POST
-ok     400  /api/checkout                                 POST
-ok     200  /api/admin/financial-report                   GET
-ok     409  /api/users/1                                  DELETE
-ok     200  /api/admin/financial-report                   GET
-ok     404  /api/users/999                                DELETE
-rotas: 9 | respondeu: 9 | falhou (5xx/conexao): 0
+INFO LMS API rodando na porta 3102
+INFO Processando cartão final 4444                # antes: número completo + chave do gateway
 
-diff contra baseline:
-DIVERGE 007-DELETE-api-users-1.status: 200 -> 409    # BC-5: usuário com pagamento
-DIVERGE 009-DELETE-api-users-999.status: 200 -> 404  # BC-5: usuário inexistente
+# com token de admin
+rotas: 7 | iguais: 7 | divergentes: 0
+
+# sem credencial
+DIFF 006-GET-api-admin-financial-report: 200 -> 401   # BC-1
+DIFF 007-DELETE-api-users-2: 200 -> 401               # BC-1
+rotas: 7 | iguais: 5 | divergentes: 2
 ```
 
-Sem token, as rotas admin e o `DELETE` respondem `401` (BC-1).
+Verificado em execução: aluno no relatório financeiro → 403; aluno apagando outro usuário → 403; token adulterado → 401; conta nova sem `pwd` ou com `pwd` curto → 400; `card` numérico → 400 com o processo vivo.
 
-**task-manager-api** — smoke com token de admin + contrato novo
+**task-manager-api** — `python src/seed.py && python src/app.py`
 
 ```
-Seed concluído com sucesso!
  * Serving Flask app 'app'
  * Debug mode: off
-...
-ok     200  /tasks/stats                                  GET
-ok     200  /reports/summary                              GET
-ok     200  /tasks/12                                     DELETE
-ok     404  /tasks/999                                    DELETE
-ok     200  /categories/5                                 DELETE
-ok     404  /users/999                                    DELETE
----
-rotas: 65 | respondeu: 65 | falhou (5xx/conexao): 0
-status idênticos ao baseline: 65/65
 
-.refactor-arch/check-contract.sh
-contrato novo: 48 ok | 0 falhas
+# com token de admin
+rotas: 34 | iguais: 34 | divergentes: 0
+
+# sem credencial
+DIFF 003-GET-tasks: 200 -> 401                 # BC-1
+DIFF 009-GET-users: 200 -> 401
+DIFF 013-GET-reports-summary: 200 -> 401
+...                                            # 26 divergências, todas rotas do BC-1
+rotas: 34 | iguais: 8 | divergentes: 26
 ```
 
-O projeto 3 também sobe a partir de outro diretório (`cd /tmp && python <projeto>/src/app.py`), o que confirma que `.env` e banco são resolvidos a partir da raiz do projeto.
+Verificado em execução: senha de 4 ou 7 caracteres → 400 no cadastro e na troca de senha (8 → 201); `fake-jwt-token-1` → 401; cadastro anônimo com `role=admin` → 403; usuário se promovendo → 403; usuário editando ou apagando task de outro → 403 (própria → 200; admin → 200).
+
+Os 3 projetos sobem a partir de outro diretório, o que confirma que `.env` e banco são resolvidos a partir da raiz do projeto.
 
 ### Comportamento da skill em stacks diferentes
 
@@ -507,11 +515,13 @@ O projeto 3 também sobe a partir de outro diretório (`cd /tmp && python <proje
 **Particularidades por stack.**
 - No Express, a transação do checkout exigiu converter o driver de callback para promises (`infra/db.js`) antes de mover a regra de negócio. Foi a maior reescrita entre os três projetos.
 - No Flask com SQLAlchemy, `onupdate` não dispara quando nenhuma coluna muda, então o `updated_at` explícito em `update_task` foi mantido. O relatório registra essa correção da própria auditoria.
-- Os 3 projetos rodaram antes da regra da onda 0 existir (ver Desafio 1): no projeto 1 o `app.py` da raiz ficou como launcher, e no projeto 3 a ida para `src/` ficou para a última onda (7).
+- Na primeira execução, os 3 projetos rodaram antes da regra da onda 0 existir (ver Desafio 1). Na segunda, a onda 0 moveu o código para `src/` com `git mv` antes de qualquer edição: no projeto 3 o git mostra `database.py` e `models/*` como rename, e o projeto 1 não tem mais launcher na raiz.
+- A T-16 saiu diferente por stack: `itsdangerous` nos dois projetos Flask (já vem com o Flask) e HMAC com `node:crypto` no Express, sem dependência nova. O projeto 2 não tinha login nenhum: ganhou `POST /api/login` e coluna `role`.
 
 **Limites observados.**
-- O smoke compara só status HTTP, então mudanças de corpo (mensagens unificadas, 404 em JSON) foram verificadas por scripts auxiliares (`check-contract.sh`, `bc-checks.sh`) que a skill gerou durante a Fase 3. Esses scripts não fazem parte da skill.
-- A contagem de arquivos no projeto 3 ficou com 1 a menos que o real (14 vs 15), enquanto a de linhas bateu.
+- O smoke compara só status HTTP, então mudanças de corpo (chaves removidas, mensagens unificadas, 404 em JSON) foram verificadas por scripts auxiliares que a skill gerou na Fase 3 (`cmpbody.py`, `cmp-bodies.py`, `run-smoke.sh`). Esses scripts não fazem parte da skill.
+- O smoke cobre o que está no `rotas.tsv`, montado na Fase 1. Regras de autorização por dono (usuário comum em recurso alheio) e as BCs de validação que o `rotas.tsv` não exercita foram verificadas em execução com token de usuário comum, como a T-16 pede.
+- O smoke roda só como anônimo e como admin, então não prova sozinho a regra de dono. Por isso a validação da T-16 exige testar cada método de escrita (`PUT`/`PATCH`/`DELETE`) com um usuário comum em recurso alheio.
 - Na primeira execução, itens que mudariam o contrato ficaram como residual — inclusive partes de findings CRITICAL/HIGH (AP-05 no projeto 1, AP-16 no projeto 3). A skill foi corrigida para não permitir isso (Desafio 7); residual agora só existe para MEDIUM/LOW.
 
 ---
@@ -582,67 +592,84 @@ Os três projetos leem a configuração do `.env`. O `.env.example` traz placeho
 # Projeto 1 — http://localhost:5000
 cd code-smells-project
 pip install -r requirements.txt
-cp .env.example .env      # SECRET_KEY, ADMIN_TOKEN, SEED_SENHA_*
-python app.py
+cp .env.example .env      # SECRET_KEY, ADMIN_SEED_PASSWORD, CLIENTE_SEED_PASSWORD
+python src/app.py
 
 # Projeto 2 — http://localhost:3000
 cd ecommerce-api-legacy
 npm install
-cp .env.example .env      # PAYMENT_GATEWAY_KEY, ADMIN_TOKEN
+cp .env.example .env      # PAYMENT_GATEWAY_KEY, AUTH_SECRET, ADMIN_SEED_PASSWORD
 npm start
 
 # Projeto 3 — http://localhost:5000
 cd task-manager-api
 pip install -r requirements.txt
-cp .env.example .env      # SECRET_KEY: python -c "import secrets; print(secrets.token_hex(32))"
+cp .env.example .env      # SECRET_KEY, SEED_ADMIN/USER/MANAGER_PASSWORD (mín. 8 caracteres)
 python src/seed.py
 python src/app.py
 ```
 
-Os projetos 1 e 3 usam a porta 5000; rode um de cada vez ou mude `PORT` no `.env`.
+Os projetos 1 e 3 usam a porta 5000; rode um de cada vez ou mude `PORT` no `.env`. Segredos podem ser gerados com `python -c "import secrets; print(secrets.token_hex(32))"`. As senhas `*_SEED_PASSWORD` são as do usuário admin (e demais) criados no primeiro boot/seed: use-as no login para obter o token.
 
 ### Validar a refatoração
 
 **1. Smoke test contra o baseline.** Esta é a validação que a skill faz em cada onda. Depende do `.refactor-arch/` criado na Fase 1, ou seja, está disponível no projeto onde a skill rodou. Com a app no ar:
 
 ```bash
-BASE_URL=http://localhost:5000 \
-  bash .claude/skills/refactor-arch/scripts/smoke.sh .refactor-arch/depois
+SK=.claude/skills/refactor-arch/scripts
+export BASE_URL=http://localhost:5000
 
-diff -r .refactor-arch/baseline .refactor-arch/depois --include='*.status' && echo "SMOKE OK"
+# sem credencial: as rotas protegidas devem divergir (401/403)
+bash $SK/smoke.sh .refactor-arch/depois-anon
+bash $SK/compare.sh .refactor-arch/baseline .refactor-arch/depois-anon
+
+# com token de admin: igual ao baseline, exceto outros BCs aprovados
+TOKEN=$(curl -s -X POST $BASE_URL/login -H "Content-Type: application/json" \
+  -d '{"email":"admin@loja.com","senha":"<ADMIN_SEED_PASSWORD>"}' | python -c "import sys,json;print(json.load(sys.stdin)['token'])")
+SMOKE_HEADER="Authorization: Bearer $TOKEN" bash $SK/smoke.sh .refactor-arch/depois
+bash $SK/compare.sh .refactor-arch/baseline .refactor-arch/depois && echo "SMOKE OK"
 ```
 
-Toda divergência precisa estar listada no relatório como breaking change aprovado. As divergências esperadas em cada projeto estão em [Resultados → Logs](#logs-das-aplicações-após-a-refatoração). No projeto 2, use `BASE_URL=http://localhost:3000`.
+O login acima é o do projeto 1. No projeto 2 é `POST /api/login` com `{"email":"leonan@fullcycle.com.br","password":...}`; no projeto 3, `POST /login` com `{"email":"joao@email.com","password":...}`. Restaure o banco antes de cada passada (o smoke tem rotas destrutivas). Toda divergência precisa estar listada no relatório como breaking change aprovado. As divergências esperadas em cada projeto estão em [Resultados → Logs](#logs-das-aplicações-após-a-refatoração). No projeto 2, use `BASE_URL=http://localhost:3000`.
 
 **2. Checagem manual com `curl`.** Não depende do `.refactor-arch/`. Cada bloco confirma que a app responde e que uma correção da auditoria está ativa. As saídas abaixo foram obtidas com os projetos deste repositório.
 
 ```bash
 # Projeto 1
 curl -s localhost:5000/health
-# {"ambiente":"producao","counts":{...},"database":"connected","debug":false,...}   ← sem secret_key
+# {"ambiente":"producao","counts":{...},"database":"connected","status":"ok","versao":"1.0.0"}   ← sem secret_key/db_path
 curl -s -o /dev/null -w "%{http_code}\n" -X POST localhost:5000/admin/query \
   -H "Content-Type: application/json" -d '{"sql":"SELECT 1"}'
-# 401   ← sem X-Admin-Token
-curl -s -X POST localhost:5000/pedidos -H "Content-Type: application/json" \
+# 404   ← rota de SQL livre removida
+curl -s -o /dev/null -w "%{http_code}\n" -X DELETE localhost:5000/produtos/1
+# 401   ← antes: qualquer um apagava produto
+TOKEN=$(curl -s -X POST localhost:5000/login -H "Content-Type: application/json" \
+  -d '{"email":"admin@loja.com","senha":"<ADMIN_SEED_PASSWORD>"}' | python -c "import sys,json;print(json.load(sys.stdin)['token'])")
+curl -s -X POST localhost:5000/pedidos -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
   -d '{"usuario_id":1,"itens":[{"produto_id":1,"quantidade":-5}]}'
-# {"erro":"Quantidade deve ser maior que zero"}   ← antes: 201 e estoque aumentava
+# {"erro":"Quantidade deve ser maior que zero","sucesso":false}   ← antes: 201 e estoque aumentava
 
 # Projeto 2
 curl -s -X POST localhost:3000/api/checkout -H "Content-Type: application/json" \
   -d '{"usr":"Ana","eml":"ana@teste.com","pwd":"senhaforte","c_id":1,"card":"4111222233334444"}'
 # {"msg":"Sucesso","enrollment_id":2}
 curl -s -w " %{http_code}\n" -X POST localhost:3000/api/checkout -H "Content-Type: application/json" \
-  -d '{"usr":"Ana","eml":"ana@teste.com","pwd":"senhaforte","c_id":1,"card":4111}'
-# Bad Request 400   ← antes: derrubava o processo
-curl -s -H "Authorization: Bearer $ADMIN_TOKEN" localhost:3000/api/admin/financial-report
+  -d '{"usr":"Bia","eml":"bia@teste.com","pwd":"senhaforte","c_id":1,"card":4111}'
+# {"error":"card deve ter de 13 a 19 dígitos"} 400   ← antes: derrubava o processo
+TOKEN=$(curl -s -X POST localhost:3000/api/login -H "Content-Type: application/json" \
+  -d '{"email":"leonan@fullcycle.com.br","password":"<ADMIN_SEED_PASSWORD>"}' | python -c "import sys,json;print(json.load(sys.stdin)['token'])")
+curl -s -H "Authorization: Bearer $TOKEN" localhost:3000/api/admin/financial-report
 # [{"course":"Clean Architecture","revenue":1994,"students":[...]}, ...]   ← sem token: 401
 
 # Projeto 3
 curl -s -o /dev/null -w "%{http_code}\n" localhost:5000/tasks
 # 401   ← antes: aberto
+curl -s -X POST localhost:5000/users -H "Content-Type: application/json" \
+  -d '{"name":"Ze Silva","email":"ze@x.com","password":"1234"}'
+# {"error":"Senha deve ter no mínimo 8 caracteres"}   ← antes: 201 com senha de 4 caracteres
 curl -s -X POST localhost:5000/login -H "Content-Type: application/json" \
-  -d '{"email":"joao@email.com","password":"1234"}'
-# {"message":"Login realizado com sucesso","token":"...","user":{...}}   ← sem "password" no user
+  -d '{"email":"joao@email.com","password":"<SEED_ADMIN_PASSWORD>"}'
+# {"message":"Login realizado com sucesso","token":"...","user":{...}}   ← token assinado, sem "password" no user
 curl -s localhost:5000/tasks -H "Authorization: Bearer <token>"
 # [{"category_id":1,"category_name":"Backend",...}, ...]
 ```
@@ -657,4 +684,4 @@ grep -rEn  "cursor\.execute|\.query\.|db\.session|db\.(run|all|get)\(" src \
      --include='*rout*' --include='*view*' --include='*ontroller*'               # rota acessando banco
 ```
 
-No projeto 3, o grep de API deprecated encontra uma ocorrência em `src/utils/helpers.py:8`, que é só uma docstring citando `datetime.utcnow()`.
+No projeto 3, o grep de API deprecated encontra uma ocorrência em `src/models/clock.py:5`, que é só uma docstring citando `datetime.utcnow()`.

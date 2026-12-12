@@ -21,7 +21,7 @@ popula usuários, categorias e tasks de exemplo — **rode-o antes do primeiro b
 `GET /health`, `POST /login` e `POST /users` (cadastro só com `role=user`; outro role exige admin).
 Demais rotas exigem token; listagem/remoção de usuários, `/reports/summary` e escrita em
 `/categories` exigem admin; `/users/<id>`, `/users/<id>/tasks` e `/reports/user/<id>` exigem ser o
-próprio usuário ou admin; `DELETE /tasks/<id>` exige ser o responsável pela task ou admin.
+próprio usuário ou admin; `PUT` e `DELETE /tasks/<id>` exigem ser o responsável pela task ou admin.
 
 ## Estrutura
 

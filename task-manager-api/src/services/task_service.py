@@ -65,8 +65,9 @@ class TaskService:
             task.tags = fields['tags']
         return self.tasks.add(task)
 
-    def update_task(self, task_id, data):
+    def update_task(self, task_id, data, actor):
         task = self.get_task(task_id)
+        self._ensure_owner_or_admin(task, actor)
         _require_body(data)
         fields = self._validate(data)
         for key, value in fields.items():
@@ -79,9 +80,14 @@ class TaskService:
 
     def delete_task(self, task_id, actor):
         task = self.get_task(task_id)
+        self._ensure_owner_or_admin(task, actor)
+        self.tasks.delete(task)
+
+    @staticmethod
+    def _ensure_owner_or_admin(task, actor):
+        """Escrita (update e delete) na task: só o responsável (`task.user_id`) ou admin."""
         if actor.get('role') != ADMIN_ROLE and task.user_id != actor.get('id'):
             raise ForbiddenError('Acesso negado')
-        self.tasks.delete(task)
 
     # --- regra única de validação para create e update ----------------------
     def _validate(self, data):

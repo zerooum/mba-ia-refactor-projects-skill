@@ -18,7 +18,7 @@
 #   <dir>/NNN-METODO-slug.body     -> corpo da resposta
 #
 # Comparacao:
-#   diff -r .refactor-arch/baseline .refactor-arch/depois --include='*.status'
+#   bash compare.sh .refactor-arch/baseline .refactor-arch/depois
 
 set -u
 

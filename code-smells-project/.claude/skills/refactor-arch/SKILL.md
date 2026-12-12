@@ -54,6 +54,7 @@ Valem nas 3 fases. Se um raciocínio seu levar a violar uma delas, o raciocínio
 | "Protejo só `/admin/*`; as outras rotas exigem que o login emita credencial, fica como trabalho separado" | Emitir e exigir credencial é a T-16, e faz parte desta Fase 3. Toda rota listada no finding AP-05 recebe guard. |
 | "O endpoint que executa SQL livre fica, só que protegido por admin" | Guard não resolve execução arbitrária: um token vazado vira acesso total ao banco. O endpoint é **removido** (BC obrigatório). |
 | "A política de senha muda o contrato, deixo como residual" | Se a senha curta é ocorrência de um finding HIGH/CRITICAL, ela fecha junto com o finding. |
+| "Apagar exige ser dono, mas editar qualquer autenticado pode" | Editar um recurso alheio é IDOR do mesmo jeito. `PUT`, `PATCH` e `DELETE` do mesmo recurso recebem a mesma classe da matriz T-16. |
 | "Adicionar `token` na resposta do `/login` quebra o cliente" | Chave nova no JSON é aditiva: nenhum cliente existente quebra. Não é breaking change. |
 | "O usuário pode recusar o BC, então já registro como residual" | BC obrigatório recusado no GATE não vira residual: a Fase 3 termina com o critério "Zero CRITICAL/HIGH" **falho**, e você diz isso. |
 
@@ -160,7 +161,7 @@ A estrutura alvo depende do nível de organização detectado na Fase 1 — `04-
 
 ### 3.2 Execute em ondas
 
-Ordem fixa. Após **cada** onda: suba a app, rode `scripts/smoke.sh`, compare com o baseline. Vermelho → reverta a onda, corrija a abordagem, repita.
+Ordem fixa. Após **cada** onda: suba a app, rode `scripts/smoke.sh`, compare com o baseline (`scripts/compare.sh`). Vermelho → reverta a onda, corrija a abordagem, repita.
 
 | # | Onda | Transformações típicas |
 |---|---|---|
@@ -179,7 +180,7 @@ Mova código com `git mv` quando for movimentação pura, para o diff mostrar re
 Siga `references/06-validacao.md`. Aprovação exige **todos**:
 
 - App boota sem exceção
-- `scripts/smoke.sh .refactor-arch/depois` + `diff` dos `.status` contra o baseline: zero divergência
+- `scripts/smoke.sh .refactor-arch/depois` + `scripts/compare.sh .refactor-arch/baseline .refactor-arch/depois`: zero divergência
 - Código da aplicação dentro de `src/` e a app sobe a partir de outro diretório de trabalho (`04-guidelines-mvc.md` → Layout)
 - Estrutura de diretórios dentro de `src/` segue `04-guidelines-mvc.md`
 - Nenhum segredo literal restante no código-fonte

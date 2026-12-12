@@ -67,8 +67,8 @@ chamados (teste 3).
 | Classe | Rotas |
 |---|---|
 | Pública | `GET /`, `GET /health`, `POST /login`, `POST /users` (só `role=user` sem credencial) |
-| Autenticado | `GET /tasks`, `GET /tasks/<id>`, `POST /tasks`, `PUT /tasks/<id>`, `GET /tasks/search`, `GET /tasks/stats`, `GET /categories` |
-| Dono ou admin | `GET /users/<id>`, `PUT /users/<id>`, `GET /users/<id>/tasks`, `GET /reports/user/<id>`, `DELETE /tasks/<id>` (dono = `task.user_id`) |
+| Autenticado | `GET /tasks`, `GET /tasks/<id>`, `POST /tasks`, `GET /tasks/search`, `GET /tasks/stats`, `GET /categories` |
+| Dono ou admin | `GET /users/<id>`, `PUT /users/<id>`, `GET /users/<id>/tasks`, `GET /reports/user/<id>`, `PUT /tasks/<id>`, `DELETE /tasks/<id>` (dono = `task.user_id`; editar e apagar a mesma task exigem a mesma permissão) |
 | Admin | `GET /users`, `DELETE /users/<id>`, `GET /reports/summary`, `POST /categories`, `PUT /categories/<id>`, `DELETE /categories/<id>` |
 | Remover | nenhuma (não há rota de SQL/código livre) |
 
@@ -285,7 +285,7 @@ Detecção executada: grep do catálogo Python + `python -W error::DeprecationWa
 
 1. **BC-1 [obrigatório — fecha AP-05] — Autenticação e autorização.** As 18 rotas não públicas
    passam a exigir `Authorization: Bearer <token>`: sem token → `401`; papel insuficiente ou recurso
-   alheio → `403`. `POST /login` mantém as chaves (`message`, `user`, `token`), mas `token` vira token
+   alheio → `403` (inclui `PUT` e `DELETE /tasks/<id>` de task de outro responsável). `POST /login` mantém as chaves (`message`, `user`, `token`), mas `token` vira token
    assinado com expiração. `POST /users` anônimo com `role` ≠ `user` → `403`. `PUT /users/<id>` alterando
    `role`/`active` sem ser admin → `403`.
 2. **BC-2 [obrigatório — fecha AP-06] — `password` sai das respostas.** Chave removida do objeto
@@ -326,11 +326,12 @@ Breaking changes aplicados: BC-1, BC-2, BC-3, BC-4, BC-5. Recusados: nenhum.
 Smoke anônimo: 18/18 rotas sensíveis → 401 (26 requisições do smoke; as 8 públicas inalteradas).
 Smoke autenticado (admin): 34/34 = baseline; bodies com as mesmas chaves e valores (exceto `password`, removido por BC-2, e `token`, agora assinado).
 
-Verificado à mão: usuário comum → 403 em rota admin e em recurso alheio, 200 no próprio; cadastro
+Verificado em execução: usuário comum → 403 em rota admin e em recurso alheio, 200 no próprio (`PUT`/`DELETE /tasks/<id>` de task de outro → 403); cadastro
 anônimo com `role=admin` → 403; token adulterado ou `fake-jwt-token-1` → 401; 6ª tentativa de login
 falha → 429; hash MD5 legado aceito no login e regravado como `scrypt`.
 
 Decisões e mudanças intencionais:
+- Escrita em task (`PUT` e `DELETE /tasks/<id>`) exige ser o responsável (`task.user_id`) ou admin, pela mesma checagem em `TaskService._ensure_owner_or_admin`; leitura de tasks continua aberta a qualquer usuário autenticado.
 - AP-14: `NotificationService` e `utils/helpers.py` **removidos** (nunca usados; ativar o serviço
   inventaria envio de e-mail). Métodos de model (`validate_status`, `validate_priority`, `is_overdue`,
   `is_admin`) e constantes passaram a ser a única implementação da regra.
