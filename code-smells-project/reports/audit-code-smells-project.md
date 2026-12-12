@@ -336,3 +336,22 @@ Nenhuma API deprecated de runtime: `python -W error::DeprecationWarning app.py` 
 Total: 19 findings
 ================================
 ```
+
+## Resultado da refatoração (Fase 3)
+
+| Severidade | Resolvidos | Não resolvidos |
+|---|---|---|
+| CRITICAL | 6/6 | — |
+| HIGH | 7/7 | — |
+| MEDIUM | 3/4 | AP-19 — residual: CORS configurável via `CORS_ORIGINS` (padrão `*` para não quebrar clientes), sem paginação (BC-5 recusado) e `/health` ainda conta as 3 tabelas a cada chamada |
+| LOW | 2/2 | — |
+
+Breaking changes aplicados: BC-1, BC-2, BC-3, BC-4. Recusados: BC-5.
+Smoke anônimo: 11/11 rotas sensíveis (17 casos do `rotas.tsv`) → 401; `POST /admin/query` → 404. Smoke autenticado (admin): 27/28 = baseline; a única divergência é `POST /admin/query` → 404 (BC-2).
+
+Mudanças intencionais de comportamento registradas:
+- `PUT /produtos/<id>` passa a validar nome (2–200) e categoria como o cadastro (BC-4).
+- Respostas de erro ganham a chave `"sucesso": false` (aditivo); `POST /login` ganha `token` (aditivo).
+- Senhas do seed vêm de `ADMIN_SEED_PASSWORD` / `CLIENTE_SEED_PASSWORD` (João e Maria compartilham a senha de cliente).
+- Um `loja.db` antigo, com senhas em texto puro, não autentica mais: recrie o banco (migração de senhas não foi feita, precisa de aval).
+- A `SECRET_KEY` antiga está no histórico do git: precisa ser rotacionada.

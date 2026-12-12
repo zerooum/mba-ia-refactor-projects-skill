@@ -1,88 +1,71 @@
-from flask import Flask, jsonify, request
+"""Composition root: monta dependências, registra rotas e middlewares. Sem regra, sem SQL."""
+import logging
+from contextlib import closing
+
+from flask import Flask
 from flask_cors import CORS
-import controllers
-from database import get_db
+from werkzeug.security import generate_password_hash
 
-app = Flask(__name__)
-app.config["SECRET_KEY"] = "minha-chave-super-secreta-123"
-app.config["DEBUG"] = True
-CORS(app)
+from config.settings import Settings
+from controllers.pedido_controller import PedidoController
+from controllers.produto_controller import ProdutoController
+from controllers.relatorio_controller import RelatorioController
+from controllers.sistema_controller import SistemaController
+from controllers.usuario_controller import UsuarioController
+from infra import schema
+from infra.database import Database
+from infra.notificador import Notificador
+from infra.tokens import TokenService
+from middlewares.error_handler import register_error_handlers
+from models.pedido_repository import PedidoRepository
+from models.produto_repository import ProdutoRepository
+from models.sistema_repository import SistemaRepository
+from models.usuario_repository import UsuarioRepository
+from views.admin_routes import make_admin_routes
+from views.pedido_routes import make_pedido_routes
+from views.produto_routes import make_produto_routes
+from views.relatorio_routes import make_relatorio_routes
+from views.sistema_routes import make_sistema_routes
+from views.usuario_routes import make_usuario_routes
 
-app.add_url_rule("/produtos", "listar_produtos", controllers.listar_produtos, methods=["GET"])
-app.add_url_rule("/produtos/busca", "buscar_produtos", controllers.buscar_produtos, methods=["GET"])
-app.add_url_rule("/produtos/<int:id>", "buscar_produto", controllers.buscar_produto, methods=["GET"])
-app.add_url_rule("/produtos", "criar_produto", controllers.criar_produto, methods=["POST"])
-app.add_url_rule("/produtos/<int:id>", "atualizar_produto", controllers.atualizar_produto, methods=["PUT"])
-app.add_url_rule("/produtos/<int:id>", "deletar_produto", controllers.deletar_produto, methods=["DELETE"])
+log = logging.getLogger(__name__)
 
-app.add_url_rule("/usuarios", "listar_usuarios", controllers.listar_usuarios, methods=["GET"])
-app.add_url_rule("/usuarios/<int:id>", "buscar_usuario", controllers.buscar_usuario, methods=["GET"])
-app.add_url_rule("/usuarios", "criar_usuario", controllers.criar_usuario, methods=["POST"])
-app.add_url_rule("/login", "login", controllers.login, methods=["POST"])
 
-app.add_url_rule("/pedidos", "criar_pedido", controllers.criar_pedido, methods=["POST"])
-app.add_url_rule("/pedidos", "listar_todos_pedidos", controllers.listar_todos_pedidos, methods=["GET"])
-app.add_url_rule("/pedidos/usuario/<int:usuario_id>", "listar_pedidos_usuario", controllers.listar_pedidos_usuario, methods=["GET"])
-app.add_url_rule("/pedidos/<int:pedido_id>/status", "atualizar_status_pedido", controllers.atualizar_status_pedido, methods=["PUT"])
+def create_app(settings: Settings | None = None) -> Flask:
+    settings = settings or Settings()
 
-app.add_url_rule("/relatorios/vendas", "relatorio_vendas", controllers.relatorio_vendas, methods=["GET"])
+    db = Database(settings.DB_PATH)
+    with closing(db.conectar()) as conn:
+        schema.inicializar(conn, settings.ADMIN_SEED_PASSWORD, settings.CLIENTE_SEED_PASSWORD,
+                           proteger_senha=generate_password_hash)
 
-app.add_url_rule("/health", "health_check", controllers.health_check, methods=["GET"])
+    app = Flask(__name__)
+    app.config["SECRET_KEY"] = settings.SECRET_KEY
+    app.config["DEBUG"] = settings.DEBUG
+    CORS(app, origins=settings.CORS_ORIGINS)
+    db.init_app(app)
 
-@app.route("/")
-def index():
-    return jsonify({
-        "mensagem": "Bem-vindo à API da Loja",
-        "versao": "1.0.0",
-        "endpoints": {
-            "produtos": "/produtos",
-            "usuarios": "/usuarios",
-            "pedidos": "/pedidos",
-            "login": "/login",
-            "relatorios": "/relatorios/vendas",
-            "health": "/health"
-        }
-    })
+    produtos = ProdutoRepository(db)
+    pedidos = PedidoRepository(db)
+    usuarios = UsuarioRepository(db)
+    sistema = SistemaRepository(db)
 
-@app.route("/admin/reset-db", methods=["POST"])
-def reset_database():
-    db = get_db()
-    cursor = db.cursor()
-    cursor.execute("DELETE FROM itens_pedido")
-    cursor.execute("DELETE FROM pedidos")
-    cursor.execute("DELETE FROM produtos")
-    cursor.execute("DELETE FROM usuarios")
-    db.commit()
-    print("!!! BANCO DE DADOS RESETADO !!!")
-    return jsonify({"mensagem": "Banco de dados resetado", "sucesso": True}), 200
+    tokens = TokenService(settings.SECRET_KEY, settings.TOKEN_MAX_AGE)
+    app.extensions["tokens"] = tokens
 
-@app.route("/admin/query", methods=["POST"])
-def executar_query():
-    dados = request.get_json()
-    query = dados.get("sql", "")
-    if not query:
-        return jsonify({"erro": "Query não informada"}), 400
+    register_error_handlers(app)
+    app.register_blueprint(make_sistema_routes(SistemaController(sistema)))
+    app.register_blueprint(make_produto_routes(ProdutoController(produtos)))
+    app.register_blueprint(make_usuario_routes(UsuarioController(usuarios), tokens))
+    app.register_blueprint(make_pedido_routes(PedidoController(pedidos, produtos, Notificador())))
+    app.register_blueprint(make_relatorio_routes(RelatorioController(pedidos)))
+    app.register_blueprint(make_admin_routes(SistemaController(sistema)))
+    return app
 
-    db = get_db()
-    cursor = db.cursor()
-    try:
-        cursor.execute(query)
-        if query.strip().upper().startswith("SELECT"):
-            rows = cursor.fetchall()
-            result = [dict(row) for row in rows]
-            return jsonify({"dados": result, "sucesso": True}), 200
-        else:
-            db.commit()
-            return jsonify({"mensagem": "Query executada", "sucesso": True}), 200
-    except Exception as e:
-        return jsonify({"erro": str(e)}), 500
 
 if __name__ == "__main__":
-
-    get_db()
-    print("=" * 50)
-    print("SERVIDOR INICIADO")
-    print("Rodando em http://localhost:5000")
-    print("=" * 50)
-
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    settings = Settings()
+    app = create_app(settings)
+    log.info("Servidor iniciado em http://%s:%s", settings.HOST, settings.PORT)
+    app.run(host=settings.HOST, port=settings.PORT, debug=settings.DEBUG)
