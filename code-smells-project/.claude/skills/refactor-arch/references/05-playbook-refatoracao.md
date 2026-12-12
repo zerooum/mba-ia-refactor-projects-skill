@@ -1,6 +1,6 @@
 # 05 — Playbook de Refatoração
 
-15 transformações. Cada uma resolve anti-patterns específicos do catálogo (T-15 resolve o layout exigido em `04-guidelines-mvc.md`).
+16 transformações. Cada uma resolve anti-patterns específicos do catálogo (T-15 resolve o layout exigido em `04-guidelines-mvc.md`).
 
 | ID | Transformação | Resolve | Onda |
 |---|---|---|---|
@@ -12,13 +12,14 @@
 | [T-06](#t-06--eliminar-estado-global) | Eliminar estado global | AP-09 | 4 |
 | [T-07](#t-07--centralizar-error-handling) | Centralizar error handling | AP-06, AP-11, AP-17 | 5 |
 | [T-08](#t-08--resolver-n1) | Resolver N+1 | AP-15 | 3 |
-| [T-09](#t-09--camada-de-validação-de-entrada) | Camada de validação de entrada | AP-05, AP-16, AP-19 | 5 |
+| [T-09](#t-09--camada-de-validação-de-entrada) | Camada de validação de entrada | AP-16, AP-19 | 5 |
 | [T-10](#t-10--hash-de-senha-e-serialização-segura) | Hash de senha e serialização segura | AP-04, AP-06 | 5 |
 | [T-11](#t-11--substituir-api-deprecated) | Substituir API deprecated | AP-18, AP-21 | 6 |
 | [T-12](#t-12--extrair-constantes-nomeadas) | Extrair constantes nomeadas | AP-20, AP-21 | 6 |
 | [T-13](#t-13--conexão-e-transação) | Conexão e transação | AP-09, AP-12 | 2 |
 | [T-14](#t-14--callback-hell--asyncawait) | Callback hell → async/await | AP-13 | 3 |
 | [T-15](#t-15--mover-o-código-para-src) | Mover o código para `src/` | layout | 0 |
+| [T-16](#t-16--emitir-e-exigir-credencial-em-rotas-sensíveis) | Emitir e exigir credencial em rotas sensíveis | AP-05, AP-04 (token falso) | 5 |
 
 ---
 
@@ -315,6 +316,7 @@ class DomainError(Exception): status = 400
 class ValidationError(DomainError): status = 400
 class NotFoundError(DomainError): status = 404
 class UnauthorizedError(DomainError): status = 401
+class ForbiddenError(DomainError): status = 403
 ```
 ```python
 # middlewares/error_handler.py
@@ -456,7 +458,7 @@ router.post('/api/checkout', validate(schema), handler);
 - Validação de **formato** fica na View (é tradução de HTTP). Invariante de **domínio** fica no Model (T-04). As duas existem; não são redundantes.
 - Se o projeto já declara uma lib de validação no manifesto e não a usa, use-a — não instale outra.
 - Query param também é entrada: converta com default e faixa, nunca `int()` cru.
-- Autorização entra como decorator/middleware na mesma camada (`@require_auth`, `@require_role("admin")`) — resolve o AP-05 sem espalhar `if` pelos handlers.
+- Autorização entra como decorator/middleware na mesma camada (`@require_auth`, `@require_role("admin")`), sem espalhar `if` pelos handlers. Emitir a credencial e classificar as rotas é a **T-16**.
 - **A mensagem de erro muda de formato.** Se o baseline registrava texto plano, isso é breaking change: registre.
 
 **Validar:** enviar tipo errado devolve 400, não 500; campo obrigatório ausente devolve 400.
@@ -501,7 +503,8 @@ def usuario_publico(u) -> dict:
 - Alternativas: `bcrypt`, `argon2-cffi`, `werkzeug.security`. Node: `bcrypt`, `argon2`, `node:crypto.scrypt`.
 - Senhas existentes em texto puro/MD5 não são convertíveis. Opções: forçar redefinição, ou re-hash no próximo login bem-sucedido. **Migração de dado existente precisa de aval do usuário.**
 - Serializer com allowlist de campos, nunca `to_dict()` devolvendo tudo. Campo novo no model não vaza por acidente.
-- Token: se o projeto usa token falso previsível, substituir por JWT assinado **muda o contrato** — proponha no relatório, não execute por conta própria.
+- Token falso ou previsível (`fake-jwt-token-<id>`) é resolvido pela **T-16**. Se ele é ocorrência de finding CRITICAL, a troca é BC `[obrigatório]`, não sugestão.
+- **Política de senha.** Quando o relatório cita senha curta (ex.: mínimo de 4 caracteres) como ocorrência de finding HIGH/CRITICAL, `SENHA_MIN_LEN` (≥ 8, constante nomeada) é aplicado no cadastro e na troca de senha, com 400 para senha curta. Isso é BC `[obrigatório]` (o que hoje dá 201 passa a dar 400) — não fica como residual. Login de usuários antigos não é afetado: a política vale para senha nova.
 - Remover o campo `password` da resposta **é** breaking change. É um dos poucos que vale executar mesmo assim — registre explicitamente.
 
 **Validar:** `rg -i "md5|sha1|password.*==" ` vazio; nenhuma resposta contém campo de senha/hash; login válido continua funcionando.
@@ -723,3 +726,169 @@ INSTANCE_PATH = str(PROJECT_ROOT / "instance")      # Flask(__name__, instance_p
 - Arquivo não rastreado pelo git (projeto sem commit inicial): `mv` comum, e registre no plano que o diff não mostrará rename.
 
 **Validar:** `git status` mostra `R` para os arquivos movidos; a app sobe de outro diretório (`cd /tmp && python <projeto>/src/app.py`); banco continua em `instance/` na raiz; smoke idêntico ao baseline.
+
+---
+
+## T-16 — Emitir e exigir credencial em rotas sensíveis
+
+Onda 5, depois da T-07 (precisa de `UnauthorizedError`/`ForbiddenError` no handler central) e da T-10 (precisa de senha com hash para o login ser confiável). Fecha o AP-05 **inteiro**: todas as rotas listadas no finding, não só as `/admin/*`.
+
+**Antes**
+```python
+# /login autentica mas não emite nada — o cliente não tem como provar quem é depois
+return jsonify({"mensagem": "Login OK", "usuario": usuario}), 200
+
+app.add_url_rule("/produtos/<int:id>", "deletar_produto", deletar_produto, methods=["DELETE"])  # aberto
+app.add_url_rule("/pedidos/<int:id>/status", ..., methods=["PUT"])                          # aberto
+
+@app.route("/admin/query", methods=["POST"])
+def executar_query():
+    cursor.execute(request.get_json()["sql"])     # SQL livre vindo do body
+```
+```python
+token = f"fake-jwt-token-{user.id}"              # previsível, nunca validado
+```
+
+### 1. Classifique cada rota do finding
+
+Toda rota listada no AP-05 entra em exatamente uma classe. A classificação vai para o `plano-refatoracao.md` e para o BC do relatório.
+
+| Classe | Guard | Exemplos típicos |
+|---|---|---|
+| **Pública** | nenhum | `POST /login`, cadastro público, leitura de catálogo, `/health` sem segredo |
+| **Autenticado** | `require_auth` | criar pedido/checkout em nome do próprio usuário |
+| **Dono ou admin** | `require_owner_or_admin("<param>")` | `GET /usuarios/<id>`, `GET /pedidos/usuario/<id>`, `PUT/DELETE /users/<id>` (IDOR) |
+| **Admin** | `require_role("admin")` | escrita no catálogo (`POST/PUT/DELETE /produtos`), mudança de status de pedido, listagem de todos os usuários/pedidos, relatórios financeiros, reset de banco |
+| **Remover** | — (rota sai) | endpoint que executa SQL, shell ou `eval` vindo da requisição |
+
+Regra para dúvida: lê dado pessoal de outro usuário, movimenta dinheiro, muda estado de outro usuário ou destrói dado → não é pública.
+
+### 2. Emita a credencial no login
+
+**Depois — Flask** (`itsdangerous` já vem com o Flask: nada a instalar)
+```python
+# services/auth_service.py
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
+
+class AuthService:
+    def __init__(self, secret_key: str, max_age: int):
+        self._s = URLSafeTimedSerializer(secret_key, salt="auth")
+        self._max_age = max_age
+
+    def emitir_token(self, usuario) -> str:
+        return self._s.dumps({"id": usuario.id, "tipo": usuario.tipo})
+
+    def validar_token(self, token: str) -> dict:
+        try:
+            return self._s.loads(token, max_age=self._max_age)
+        except (BadSignature, SignatureExpired):
+            raise UnauthorizedError("token inválido ou expirado")
+```
+```python
+# controller do login — a chave nova é aditiva, as antigas continuam iguais
+return {"mensagem": "Login OK", "usuario": usuario_publico(u), "token": auth.emitir_token(u)}
+```
+
+### 3. Exija a credencial nas rotas
+
+```python
+# middlewares/auth.py
+def require_auth(fn):
+    @wraps(fn)
+    def wrapper(*a, **kw):
+        header = request.headers.get("Authorization", "")
+        if not header.startswith("Bearer "):
+            raise UnauthorizedError("credencial ausente")
+        g.usuario = current_app.extensions["auth"].validar_token(header[7:])
+        return fn(*a, **kw)
+    return wrapper
+
+def require_role(papel):
+    def decorator(fn):
+        @wraps(fn)
+        @require_auth
+        def wrapper(*a, **kw):
+            if g.usuario["tipo"] != papel:
+                raise ForbiddenError("acesso negado")
+            return fn(*a, **kw)
+        return wrapper
+    return decorator
+
+def require_owner_or_admin(param):
+    def decorator(fn):
+        @wraps(fn)
+        @require_auth
+        def wrapper(*a, **kw):
+            if g.usuario["tipo"] != "admin" and g.usuario["id"] != kw[param]:
+                raise ForbiddenError("acesso negado")
+            return fn(*a, **kw)
+        return wrapper
+    return decorator
+```
+```python
+# views/produto_routes.py
+@bp.delete("/produtos/<int:id>")
+@require_role("admin")
+def deletar_produto(id): ...
+```
+
+**Depois — Express** (`jsonwebtoken` se já estiver no manifesto; senão `node:crypto`, sem dependência nova)
+```js
+// infra/token.js — HMAC-SHA256 assinado com segredo de env, com expiração
+const crypto = require('node:crypto');
+const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+const sign = (data, secret) => crypto.createHmac('sha256', secret).update(data).digest('base64url');
+
+function issue(payload, secret, ttlSec) {
+  const body = b64({ ...payload, exp: Math.floor(Date.now() / 1000) + ttlSec });
+  return `${body}.${sign(body, secret)}`;
+}
+function verify(token, secret) {
+  const [body, sig] = String(token).split('.');
+  if (!body || !sig) throw new UnauthorizedError('token inválido');
+  const expected = sign(body, secret);
+  if (sig.length !== expected.length ||
+      !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) throw new UnauthorizedError('token inválido');
+  const data = JSON.parse(Buffer.from(body, 'base64url').toString());
+  if (data.exp < Date.now() / 1000) throw new UnauthorizedError('token expirado');
+  return data;
+}
+```
+```js
+// middlewares/auth.js
+const requireAuth = (req, res, next) => {
+  const [scheme, token] = (req.get('Authorization') || '').split(' ');
+  if (scheme !== 'Bearer' || !token) return next(new UnauthorizedError('credencial ausente'));
+  try { req.user = verify(token, config.authSecret); next(); } catch (e) { next(e); }
+};
+const requireRole = (role) => [requireAuth, (req, res, next) =>
+  req.user.role === role ? next() : next(new ForbiddenError('acesso negado'))];
+
+router.delete('/api/users/:id', requireRole('admin'), asyncHandler(userController.remove));
+```
+
+### 4. Remova o que guard não resolve
+
+```python
+# antes: POST /admin/query executa o SQL do body
+# depois: a rota não existe mais (404). Se havia uso legítimo conhecido (ex.: contagem por tabela),
+# ele vira um endpoint fixo, sem SQL vindo da requisição, protegido por require_role("admin").
+```
+Registre no relatório como BC `[obrigatório — fecha AP-05]`: status antes → `404`.
+
+**Cuidados**
+- **Chave nova no JSON do login não é breaking change** — é aditiva. O que é breaking: rota antes aberta passando a responder 401/403. Esse BC é `[obrigatório]` porque fecha um CRITICAL.
+- **Todas as rotas do finding.** Guard só nas `/admin/*` deixa o AP-05 **não resolvido**. Confira rota a rota contra a tabela de classificação.
+- O segredo de assinatura vem de env (T-01), com placeholder `CHANGE_ME` no `.env.example`. Token tem expiração (`TOKEN_MAX_AGE`, constante nomeada).
+- Nunca token fixo, sequencial ou derivado só do id. Nunca comparar assinatura com `==` (use `timingSafeEqual` / a lib).
+- **Papel nunca vem do body de um cadastro público.** Se o cadastro aceita `tipo`/`role`, só um admin autenticado pode atribuir papel diferente do padrão.
+- Senha do admin do seed vem de env — sem ela, ninguém consegue obter o token de admin para o smoke e para a operação.
+- 401 = sem credencial ou credencial inválida; 403 = credencial válida sem permissão. Não misture.
+- O smoke precisa de credencial depois desta transformação: rode as duas passadas descritas em `06-validacao.md` → Smoke autenticado.
+
+**Validar:**
+- Anônimo em cada rota não pública → `401`.
+- Usuário comum em rota de admin → `403`; usuário comum em recurso de outro usuário → `403`.
+- Admin em todas as rotas → status do baseline (exceto outros BCs aprovados).
+- Rota removida → `404`; `rg -n "execute\((request|req|dados|data|body)" src` vazio.
+- `rg -n "fake-jwt|token\s*=\s*f?['\"]" src` vazio.

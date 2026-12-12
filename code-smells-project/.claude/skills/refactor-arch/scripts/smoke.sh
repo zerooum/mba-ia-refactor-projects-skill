@@ -7,6 +7,8 @@
 # Variaveis de ambiente:
 #   BASE_URL  (padrao: http://localhost:5000)
 #   ROTAS     (padrao: .refactor-arch/rotas.tsv)
+#   SMOKE_HEADER (opcional) header extra enviado em toda requisicao,
+#                ex.: SMOKE_HEADER="Authorization: Bearer $TOKEN"
 #
 # Formato de rotas.tsv (campos separados por TAB):
 #   METODO<TAB>PATH<TAB>BODY_JSON     ("-" quando nao houver body)
@@ -23,6 +25,13 @@ set -u
 OUT_DIR="${1:-}"
 BASE_URL="${BASE_URL:-http://localhost:5000}"
 ROTAS="${ROTAS:-.refactor-arch/rotas.tsv}"
+SMOKE_HEADER="${SMOKE_HEADER:-}"
+
+# header opcional (ex.: credencial) repassado ao curl
+extra=()
+if [ -n "$SMOKE_HEADER" ]; then
+  extra=(-H "$SMOKE_HEADER")
+fi
 
 if [ -z "$OUT_DIR" ]; then
   echo "uso: bash smoke.sh <diretorio-de-saida>" >&2
@@ -60,11 +69,11 @@ while IFS=$'\t' read -r method path body || [ -n "${method:-}" ]; do
 
   if [ "${body:--}" = "-" ] || [ -z "${body:-}" ]; then
     status=$(curl -s -o "$OUT_DIR/$name.body" -w '%{http_code}' \
-      -X "$method" "$BASE_URL$path" --max-time 15)
+      -X "$method" "$BASE_URL$path" ${extra[@]+"${extra[@]}"} --max-time 15)
   else
     status=$(curl -s -o "$OUT_DIR/$name.body" -w '%{http_code}' \
       -X "$method" "$BASE_URL$path" \
-      -H 'Content-Type: application/json' \
+      -H 'Content-Type: application/json' ${extra[@]+"${extra[@]}"} \
       --data "$body" --max-time 15)
   fi
 
