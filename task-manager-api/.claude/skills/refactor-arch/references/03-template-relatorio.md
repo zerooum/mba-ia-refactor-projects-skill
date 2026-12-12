@@ -97,7 +97,12 @@ Date:    <YYYY-MM-DD>
 ## Breaking changes propostos
 
 <Correções que alteram o contrato HTTP, numeradas. "Nenhum." se não houver.
-Cada item precisa de aval explícito antes da Fase 3.>
+Cada item precisa de aval explícito antes da Fase 3 e leva uma tag:
+`[obrigatório — fecha AP-xx]` quando é necessário para fechar finding CRITICAL/HIGH,
+`[opcional — AP-xx]` quando o finding é MEDIUM/LOW.>
+
+1. **BC-1 [obrigatório — fecha AP-05] — <título>.** <rotas/chaves afetadas, status antes → depois>
+2. **BC-2 [opcional — AP-19] — <título>.** <...>
 
 ## Baseline de comportamento
 
@@ -160,6 +165,26 @@ O índice é o que permite ao usuário decidir no GATE sem abrir o arquivo.
 
 ---
 
+## Resultado da Fase 3 (anexado ao relatório no fim)
+
+````markdown
+## Resultado da refatoração (Fase 3)
+
+| Severidade | Resolvidos | Não resolvidos |
+|---|---|---|
+| CRITICAL | <n>/<n> | <AP-xx — motivo, ou "—"> |
+| HIGH | <n>/<n> | <AP-xx — motivo, ou "—"> |
+| MEDIUM | <n>/<n> | <AP-xx — residual: o que ficou e qual BC opcional foi recusado> |
+| LOW | <n>/<n> | <...> |
+
+Breaking changes aplicados: <BC-n, ...>. Recusados: <BC-n, ... ou "nenhum">.
+Smoke anônimo: <n>/<n> rotas sensíveis → 401/403. Smoke autenticado: <n>/<n> = baseline.
+````
+
+Nas linhas CRITICAL e HIGH, as palavras "parcial" e "residual" não existem: o finding está resolvido (todas as ocorrências) ou não resolvido (falha de validação). Finding não resolvido é reportado com `[!]` no bloco `PHASE 3`.
+
+---
+
 ## Erros comuns
 
 | Erro | Correção |
@@ -172,5 +197,9 @@ O índice é o que permite ao usuário decidir no GATE sem abrir o arquivo.
 | 20 findings para o mesmo anti-pattern | 1 finding, `**Occurrences:** 20`, linhas na sub-lista |
 | `Impact: dificulta a manutenção` | Diga o que quebra: "bypass de login com `' OR '1'='1`" |
 | Findings fora de ordem | CRITICAL → LOW, sempre |
+| Recommendation do AP-05 protege só parte das rotas listadas ("as demais exigem credencial, trabalho separado") | Recomendação cobre todas as rotas do finding via T-16: o `/login` passa a emitir credencial e cada rota recebe o guard da sua classe |
+| Endpoint de SQL/código livre com recomendação "exigir admin" | Recomendação é remover a rota (BC obrigatório) |
+| BC necessário para fechar CRITICAL/HIGH marcado como opcional | Tag `[obrigatório — fecha AP-xx]` |
+| "AP-16 parcial" / "AP-05 residual" no resultado da Fase 3 | CRITICAL/HIGH é resolvido ou não resolvido. Parcial = não resolvido |
 | Só salvar o arquivo, sem dizer nada no terminal | O terminal recebe sumário + índice + caminho do arquivo |
 | Seção de deprecated omitida quando nada foi achado | Escreva "Nenhuma API deprecated encontrada" — omitir esconde se a checagem rodou |
