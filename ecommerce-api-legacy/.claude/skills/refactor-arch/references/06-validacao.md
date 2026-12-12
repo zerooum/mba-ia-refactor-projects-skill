@@ -61,7 +61,7 @@ bash .claude/skills/refactor-arch/scripts/smoke.sh .refactor-arch/depois
 
 O script lê `.refactor-arch/rotas.tsv` e grava, por rota, um `.status` (código HTTP) e um `.body`.
 
-Variáveis: `BASE_URL` (padrão `http://localhost:5000`), `ROTAS` (padrão `.refactor-arch/rotas.tsv`).
+Variáveis: `BASE_URL` (padrão `http://localhost:5000`), `ROTAS` (padrão `.refactor-arch/rotas.tsv`), `SMOKE_HEADER` (opcional: um header enviado em todas as requisições, ex. `Authorization: Bearer <token>`).
 
 ### Comparar
 
@@ -72,6 +72,30 @@ diff -r .refactor-arch/baseline .refactor-arch/depois --include='*.status' && ec
 **Zero divergência de status é obrigatório.** Divergência tem exatamente dois desfechos: é regressão (conserte) ou é melhoria intencional já registrada como breaking change no relatório (documente no resultado final). Não existe terceira opção.
 
 Os `.body` não entram no `diff` automático: id autoincremento, timestamp e ordem mudam legitimamente. Inspecione manualmente as rotas que o relatório indicou como afetadas e confirme que as **chaves** do JSON continuam iguais.
+
+### Smoke autenticado (depois da T-16)
+
+A partir da onda em que a T-16 entra, um smoke só não prova nada: sem credencial as rotas protegidas divergem do baseline (esperado), com credencial ninguém vê se o guard existe. Rode **duas passadas** e compare as duas:
+
+```bash
+# 1. anônimo — prova que o guard existe
+bash .claude/skills/refactor-arch/scripts/smoke.sh .refactor-arch/depois-anon
+
+# 2. com credencial de admin — prova que nada além do guard mudou
+TOKEN_ADMIN=$(curl -s -X POST "$BASE_URL/<rota de login>" -H 'Content-Type: application/json' \
+  --data '{"<campo email>":"<admin do seed>","<campo senha>":"'"$ADMIN_SEED_PASSWORD"'"}' | <extrair token>)
+SMOKE_HEADER="Authorization: Bearer $TOKEN_ADMIN" \
+  bash .claude/skills/refactor-arch/scripts/smoke.sh .refactor-arch/depois
+
+diff -r .refactor-arch/baseline .refactor-arch/depois-anon --include='*.status'
+diff -r .refactor-arch/baseline .refactor-arch/depois      --include='*.status'
+```
+
+Critérios:
+- **Passada anônima:** toda rota não pública do finding AP-05 responde `401`. Cada divergência tem que ser uma rota listada no BC de autenticação; rota pública divergindo é regressão.
+- **Passada com admin:** status idêntico ao baseline, exceto outros BCs aprovados (ex.: rota de SQL livre removida → `404`).
+- Para rotas "dono ou admin", teste à mão com um token de usuário comum: recurso próprio → status do baseline; recurso alheio → `403`.
+- Se o login, o cadastro ou um `DELETE` do smoke alteram o usuário admin, ordene `rotas.tsv` para que isso aconteça por último — o mesmo cuidado já usado com rotas destrutivas.
 
 ---
 
@@ -96,6 +120,8 @@ Sem exceção, ao fim de cada onda da Fase 3:
 2. Suba de novo
 3. Rode o smoke em diretório próprio (`.refactor-arch/onda-<n>`)
 4. `diff` contra o baseline
+
+Da onda que aplica a T-16 em diante, os passos 3–4 viram as duas passadas de "Smoke autenticado" (anônimo + `SMOKE_HEADER` de admin).
 
 Vermelho → **reverta a onda** (`git checkout -- <arquivos>` ou `git stash`), repense, refaça. Não siga para a onda seguinte com o smoke quebrado: a partir daí você não sabe mais qual mudança causou o quê.
 
@@ -131,7 +157,16 @@ find . -maxdepth 1 -type f \( -name '*.py' -o -name '*.js' -o -name '*.ts' \) ! 
 
 # app sobe fora da raiz, com .env e banco resolvidos a partir dela
 cd /tmp && python <projeto>/src/app.py
+
+# nenhuma rota executa SQL/código vindo da requisição
+rg -n "(execute|exec|run|query|eval)\s*\(\s*(request|req|dados|data|body|payload)" src
+
+# toda rota do finding AP-05 tem guard: liste as rotas registradas com o decorator/middleware
+# e cruze com rotas.tsv — cada rota não pública precisa aparecer com require_auth/role/owner
+rg -n "require_(auth|role|owner)|requireAuth|requireRole" src
 ```
+
+Cruze também o relatório com o código: **cada ocorrência** de cada finding CRITICAL/HIGH foi tratada? Finding com parte das ocorrências corrigida é **não resolvido**.
 
 Todos vazios + smoke verde = Fase 3 aprovada.
 
@@ -140,5 +175,7 @@ Todos vazios + smoke verde = Fase 3 aprovada.
 ## 6. Relatar
 
 Marque `[x]` **apenas** o que você verificou rodando o comando. Item não verificado é `[!]` com o motivo ao lado.
+
+Finding CRITICAL/HIGH com ocorrência pendente — inclusive por BC obrigatório recusado no GATE — marca `Zero CRITICAL/HIGH findings remaining` como `[!]`. Ele não aparece como "residual" nem como "parcial": aparece como falha, com o AP-xx e o que ficou aberto.
 
 Quando algo falhar, diga o que falhou, o comando que provou a falha e a saída dele. Sucesso parcial relatado como sucesso é pior que falha relatada.
