@@ -241,19 +241,19 @@ refactor-arch/
 │   ├── 02-catalogo-anti-patterns.md      # 21 anti-patterns + APIs deprecated + guardas anti-falso-positivo
 │   ├── 03-template-relatorio.md          # formato do relatório da Fase 2
 │   ├── 04-guidelines-mvc.md              # regras das camadas e estrutura alvo por stack
-│   ├── 05-playbook-refatoracao.md        # 15 transformações com código antes/depois
+│   ├── 05-playbook-refatoracao.md        # 16 transformações com código antes/depois
 │   └── 06-validacao.md                   # como subir a app, rodar o smoke e comparar
 └── scripts/
-    └── smoke.sh                          # chama todas as rotas e grava o status de cada uma
+    └── smoke.sh                          # chama todas as rotas e grava o status de cada uma (SMOKE_HEADER opcional para credencial)
 ```
 
 **SKILL.md como roteiro, referências como conhecimento.** O `SKILL.md` diz *o que* fazer e em que ordem. O *como* fica nos arquivos de referência. Cada referência é lida só no início da fase que a usa.
 
-**Fluxo em fases com um GATE.** A skill roda `Fase 0 (preflight) → 1 (análise) → 2 (auditoria) → GATE → 3 (refatoração)`. Até o GATE ela só lê o código. No GATE ela usa `AskUserQuestion` com três opções: prosseguir, fazer um commit de checkpoint antes, ou abortar.
+**Fluxo em fases com um GATE.** A skill roda `Fase 0 (preflight) → 1 (análise) → 2 (auditoria) → GATE → 3 (refatoração)`. Até o GATE ela só lê o código. No GATE ela usa `AskUserQuestion` com três opções: prosseguir, fazer um commit de checkpoint antes, ou abortar. A pergunta lista os breaking changes `[obrigatório]` (necessários para fechar CRITICAL/HIGH), que fazem parte do "prosseguir"; os `[opcional]` são aprovados um a um.
 
-**Regras invioláveis e racionalizações proibidas.** O `SKILL.md` tem uma tabela de regras que valem em todas as fases: nada é escrito antes do GATE, finding sem `arquivo:linha` conferido não existe, o contrato HTTP não muda, refatorar é mover e não reescrever, segredo vai para variável de ambiente. Tem também uma tabela com os "atalhos" que o agente costuma tomar e por que eles estão errados, por exemplo: "o projeto já tem `services/`, então tem camada de serviço".
+**Regras invioláveis e racionalizações proibidas.** O `SKILL.md` tem uma tabela de regras que valem em todas as fases: nada é escrito antes do GATE, finding sem `arquivo:linha` conferido não existe, o contrato HTTP não muda (exceto por breaking change obrigatório para fechar CRITICAL/HIGH), CRITICAL/HIGH não vira residual, refatorar é mover e não reescrever, segredo vai para variável de ambiente. Tem também uma tabela com os "atalhos" que o agente costuma tomar e por que eles estão errados, por exemplo: "o projeto já tem `services/`, então tem camada de serviço".
 
-**IDs ligando catálogo, playbook e ondas.** Cada anti-pattern tem um ID (`AP-01`…`AP-21`) e aponta para a transformação que o resolve (`T-01`…`T-15`). Cada transformação pertence a uma onda da Fase 3. Assim, o plano de refatoração sai direto do relatório: `finding → transformação → arquivos → onda`.
+**IDs ligando catálogo, playbook e ondas.** Cada anti-pattern tem um ID (`AP-01`…`AP-21`) e aponta para a transformação que o resolve (`T-01`…`T-16`). Cada transformação pertence a uma onda da Fase 3. Assim, o plano de refatoração sai direto do relatório: `finding → transformação → arquivos → onda`.
 
 **Refatoração em ondas com smoke test.** A Fase 3 roda em ondas de ordem fixa (layout `src/`, config, dados, negócio, rotas, erros/validação, higiene). Depois de cada onda, a app sobe e o `smoke.sh` compara o status de cada rota com o baseline gravado na Fase 1. Se a onda quebrar algo, ela é revertida.
 
@@ -292,7 +292,7 @@ Além da lista, o catálogo traz:
 **Solução:** criei a regra "código da aplicação termina em `src/`", a transformação T-15 e a **onda 0** (`git mv` puro, antes de qualquer edição). Também acrescentei uma tabela com o que quebra ao mover (comando de boot, `instance_path` do Flask, SQLite relativo, `main` do `package.json`) e uma checagem de que a app sobe a partir de outro diretório. A atualização foi aplicada nas 3 cópias da skill.
 
 **2. Corrigir segurança sem quebrar os clientes.** Proteger `/admin/*` ou o `DELETE /api/users/:id` muda o status de 200 para 401, e o smoke test acusa divergência.
-**Solução:** a regra "o contrato HTTP não muda" e uma seção **Breaking changes propostos** no relatório. Tudo que altera o contrato é listado ali e só é aplicado se aprovado no GATE. No fim, as divergências do smoke são justificadas uma a uma (ex.: no projeto 1, 30/33 idênticas, e as 3 diferentes são o 401 aprovado).
+**Solução:** a regra "o contrato HTTP não muda" e uma seção **Breaking changes propostos** no relatório. Tudo que altera o contrato é listado ali e só é aplicado se aprovado no GATE. No fim, as divergências do smoke são justificadas uma a uma. A primeira versão dessa regra acabou sendo usada como desculpa para não corrigir — ver Desafio 7.
 
 **3. Falsos positivos na auditoria.** O grep de SQL injection marca `` `Checkout curso ${cid}` `` em `AppManager.js:57`, mas a interpolação está no array de parâmetros, não no SQL. No `task-manager-api`, `Task.title.like(f'%{q}%')` parece injection, mas o ORM parametriza.
 **Solução:** a tabela de **guardas anti-falso-positivo** e a regra "o grep localiza, a leitura confirma". O relatório do projeto 2 registra que não há SQL injection, e o do projeto 3 classifica o `like` como LOW (só falta escapar `%`/`_`).
@@ -305,6 +305,15 @@ Além da lista, o catálogo traz:
 
 **6. Segredos que continuam no histórico do git.** Mover a `SECRET_KEY` para variável de ambiente não apaga o valor dos commits antigos.
 **Solução:** o `.env.example` recebe só placeholder (`CHANGE_ME`), o `.env` vai para o `.gitignore`, e o relatório final de cada projeto termina com a ação obrigatória de rotacionar os segredos expostos.
+
+**7. Preservar o contrato virou desculpa para não corrigir.** Na correção da primeira execução, dois findings graves ficaram abertos. No `code-smells-project`, o AP-05 (CRITICAL) listava 11 rotas sem autenticação, mas a Fase 3 só protegeu as duas `/admin/*`: o `/admin/query` continuou executando SQL livre e rotas como `DELETE /produtos` e `PUT /pedidos/<id>/status` continuaram abertas. No `task-manager-api`, a senha de 4 caracteres que motivou o AP-16 (HIGH) continuou aceita. Em ambos os casos a skill classificou a correção como "muda o contrato" e registrou o resto como residual. A causa estava na própria skill: o playbook não tinha um padrão para emitir credencial no login, o AP-05 apontava para "estrutura de guard + registro de risco", e nada impedia um CRITICAL/HIGH de terminar "parcial".
+**Solução:**
+- Nova regra inviolável **"CRITICAL/HIGH não vira residual"**: o finding só conta como resolvido quando todas as ocorrências listadas foram corrigidas; parcial = não resolvido, e a validação final reprova.
+- A regra do contrato HTTP passou a ter uma exceção explícita: correção de CRITICAL/HIGH que quebra o contrato vira breaking change `[obrigatório]`. Recusar um BC obrigatório no GATE não gera residual, gera falha declarada no `PHASE 3`.
+- Nova transformação **T-16 — Emitir e exigir credencial em rotas sensíveis**: o `/login` passa a devolver um token assinado (chave nova é aditiva, não quebra cliente), cada rota do finding é classificada (pública · autenticado · dono-ou-admin · admin · remover) e recebe o guard correspondente. Endpoint que executa SQL vindo da requisição é **removido**, não protegido.
+- T-10 passou a aplicar a política de senha mínima quando ela é ocorrência de finding HIGH/CRITICAL.
+- O `smoke.sh` ganhou `SMOKE_HEADER`, e a validação depois da T-16 roda duas passadas: anônima (rotas protegidas → 401) e com token de admin (status igual ao baseline).
+- Novas racionalizações proibidas cobrem exatamente os atalhos tomados ("protejo só `/admin/*`, o resto é trabalho separado", "a política de senha muda o contrato").
 
 ---
 
@@ -503,7 +512,7 @@ O projeto 3 também sobe a partir de outro diretório (`cd /tmp && python <proje
 **Limites observados.**
 - O smoke compara só status HTTP, então mudanças de corpo (mensagens unificadas, 404 em JSON) foram verificadas por scripts auxiliares (`check-contract.sh`, `bc-checks.sh`) que a skill gerou durante a Fase 3. Esses scripts não fazem parte da skill.
 - A contagem de arquivos no projeto 3 ficou com 1 a menos que o real (14 vs 15), enquanto a de linhas bateu.
-- Todo item que mudaria o contrato e não foi aprovado no GATE ficou como residual documentado, em vez de ser aplicado silenciosamente. Por isso nenhum projeto fechou 100% dos findings.
+- Na primeira execução, itens que mudariam o contrato ficaram como residual — inclusive partes de findings CRITICAL/HIGH (AP-05 no projeto 1, AP-16 no projeto 3). A skill foi corrigida para não permitir isso (Desafio 7); residual agora só existe para MEDIUM/LOW.
 
 ---
 
@@ -560,7 +569,7 @@ O que acontece em cada execução:
 
 1. **Fases 0 e 1 (somente leitura):** a skill detecta a stack, monta o inventário de rotas em `.refactor-arch/rotas.tsv`, sobe a aplicação e grava o baseline com o `smoke.sh`.
 2. **Fase 2:** gera `reports/audit-<projeto>.md`.
-3. **GATE:** a skill para e pergunta se deve prosseguir, prosseguir com commit de checkpoint, ou abortar. Os *breaking changes propostos* do relatório também são aprovados ou recusados nesse ponto.
+3. **GATE:** a skill para e pergunta se deve prosseguir, prosseguir com commit de checkpoint, ou abortar. Os *breaking changes propostos* do relatório também são decididos nesse ponto: os `[obrigatório]` fazem parte do "prosseguir" (recusar um deixa o finding CRITICAL/HIGH aberto e a validação final reprova), os `[opcional]` são aprovados um a um.
 4. **Fase 3:** refatora em ondas, rodando o smoke depois de cada uma, e acrescenta o resultado final ao relatório.
 
 `.refactor-arch/` é o diretório de trabalho da skill (baseline, logs de cada onda, plano). Ele entra no `.gitignore` e não faz parte do entregável.

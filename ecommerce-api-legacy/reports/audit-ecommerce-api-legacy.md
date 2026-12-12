@@ -326,3 +326,36 @@ Domínio real (pelo schema): **LMS de venda de cursos** — `users`, `courses`, 
 Total: 17 findings
 ================================
 ```
+
+## Resultado da refatoração (Fase 3)
+
+| Severidade | Resolvidos | Não resolvidos |
+|---|---|---|
+| CRITICAL | 6/6 | — |
+| HIGH | 7/7 | — |
+| MEDIUM | 2/2 | — |
+| LOW | 2/2 | — |
+
+Breaking changes aplicados: BC-1, BC-2, BC-3, BC-4. Recusados: nenhum.
+Smoke anônimo: 2/2 rotas sensíveis → 401 (`GET /api/admin/financial-report`, `DELETE /api/users/:id`); as 5
+requisições de checkout (pública) = baseline. Smoke autenticado (admin): 7/7 = baseline.
+
+Verificações manuais:
+
+- `card` numérico → 400 com o processo vivo (antes: o processo morria)
+- pagamento recusado de conta nova → 400 e a conta **não** fica criada (rollback confirmado: o login dela dá 401)
+- aluno → relatório 403; aluno → `DELETE` de outro usuário 403; aluno → `DELETE` de si mesmo 200
+- token adulterado → 401
+- 18ª tentativa de login no mesmo minuto → 429
+- log sem PAN nem chave, só `final 4444`
+- `X-Powered-By` ausente
+- 12 checkouts concorrentes sem erro de transação
+
+Mudanças de comportamento registradas:
+
+- Linha 3 do smoke (`João`, `pwd: "123"`, conta nova) continua 400, agora por política de senha (BC-2) em
+  vez de "Pagamento recusado"
+- Erro de banco na busca de curso responde 500 em vez de 404
+- Relatório ordenado por `course.id`/`enrollment.id`; antes a ordem era a de chegada dos callbacks (igual no
+  baseline)
+- Segredo `PAYMENT_GATEWAY_KEY` que estava commitado continua no histórico do git: **rotacione a chave**

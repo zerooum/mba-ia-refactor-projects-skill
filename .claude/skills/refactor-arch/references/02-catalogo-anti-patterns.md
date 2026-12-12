@@ -85,8 +85,11 @@ rg -n "@(login_required|jwt_required|requires_auth)|authenticate|authorize|verif
 ```
 
 Lógica: liste as rotas, liste os guards. Rota sensível sem guard é finding. **Zero guards no projeto inteiro é um único finding CRITICAL** ("ausência total de autenticação"), com as rotas afetadas listadas.
-Casos agravantes: endpoint que executa SQL arbitrário; endpoint que apaga o banco; `DELETE /users/:id` sem checar identidade (IDOR).
-→ **T-09** (estrutura de guard) + registro de risco
+Casos agravantes: endpoint que executa SQL arbitrário; endpoint que apaga o banco; `DELETE /users/:id` sem checar identidade (IDOR); token fixo ou previsível (`fake-jwt-token-<id>`) que nunca é validado.
+Faz parte do finding: `/login` que não emite credencial nenhuma (sem ela, não há como proteger as rotas — e isso não é motivo para deixá-las abertas).
+**Endpoint que executa SQL ou código vindo da requisição não se resolve com guard:** a correção é remover a rota (BC obrigatório). Registre isso na Recommendation.
+A Recommendation cobre **todas** as rotas listadas, classificadas pela matriz da T-16 (pública · autenticado · dono-ou-admin · admin · remover). Proteger só parte delas deixa o finding não resolvido.
+→ **T-16** (emitir e exigir credencial)
 
 ### AP-06 — Dado sensível vazado na resposta
 Hash de senha, `SECRET_KEY`, caminho interno, stack trace ou número de cartão no corpo HTTP.
@@ -233,7 +236,8 @@ rg -n "int\(|float\(|parseInt|Number\(" --glob '*rout*' --glob '*controller*'
 
 Sinais: `preco < 0` sem checar tipo (`TypeError` → 500 se vier string); `int(query_param)` sem `try`; email validado com regex frouxo ou não validado; ausência de `UNIQUE` no schema e ausência de checagem de duplicidade; política de senha de 4 caracteres; create valida tamanho do nome e update não.
 **Compare create e update lado a lado** — divergência é o caso mais comum e o mais difícil de ver por grep.
-→ **T-09**
+Quando o finding é HIGH (promovido ou não), **cada sinal listado nas ocorrências faz parte do fechamento** — política de senha curta, email sem formato, duplicidade sem checagem. Tudo que foi citado como ocorrência fecha na Fase 3.
+→ **T-09** (formato e tipo) + **T-10** (política de senha)
 
 ### AP-17 — Duplicação de código
 Bloco equivalente repetido em 2+ lugares.

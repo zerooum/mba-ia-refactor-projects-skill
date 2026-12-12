@@ -31,7 +31,8 @@ Valem nas 3 fases. Se um raciocínio seu levar a violar uma delas, o raciocínio
 |---|---|
 | **Nenhuma escrita antes do GATE** | Até o usuário aceitar o relatório da Fase 2, você só lê. As únicas escritas permitidas são `.refactor-arch/` e `reports/`. |
 | **Finding sem `arquivo:linha` não existe** | Todo achado exige que você tenha aberto o arquivo e conferido a linha. Nunca cite linha vinda de memória ou de estimativa. |
-| **O contrato HTTP não muda** | Mesmo path, mesmo método, mesmo status code, mesmas chaves no JSON de resposta. Se uma correção exigir quebrar isso, ela vira item "Breaking changes propostos" no relatório e só acontece com aval explícito. |
+| **O contrato HTTP não muda** | Mesmo path, mesmo método, mesmo status code, mesmas chaves no JSON de resposta. Se uma correção exigir quebrar isso, ela vira item "Breaking changes propostos" no relatório e só acontece com aval explícito. **Essa regra protege o cliente, não o defeito:** quando a correção de um finding CRITICAL ou HIGH exige quebrar o contrato, o BC é `[obrigatório]` e faz parte da Fase 3. Preservar contrato nunca é motivo para deixar CRITICAL/HIGH aberto. |
+| **CRITICAL/HIGH não vira residual** | Um finding CRITICAL ou HIGH só conta como resolvido quando **todas** as ocorrências listadas nele foram corrigidas. Corrigir parte (ex.: guard só em `/admin/*` quando o finding lista 11 rotas) é finding **não resolvido**. "Residual" / "parcial" só existe para MEDIUM e LOW. |
 | **Refatorar é mover, não reescrever** | A regra de negócio existente é transportada para a camada certa. Você não inventa comportamento novo nem "melhora" a regra de negócio de passagem. |
 | **Segredo nunca migra de lugar em texto puro** | Vai para variável de ambiente. `.env.example` recebe placeholder (`CHANGE_ME`), nunca o valor real. `.env` entra no `.gitignore`. |
 | **Onda que quebra o smoke é revertida** | Não se acumula quebra "para arrumar no final". Reverte, corrige a abordagem, repete. |
@@ -50,6 +51,11 @@ Valem nas 3 fases. Se um raciocínio seu levar a violar uma delas, o raciocínio
 | "As camadas já existem na raiz; mover para `src/` seria recriar a estrutura" | Mover não é recriar. É `git mv` na onda 0, com os mesmos nomes de diretório. Nível 2 preenche as camadas **dentro de `src/`**. |
 | "Essa stack não costuma usar `src/`" | Só `pom.xml`, `build.gradle` e `go.mod` definem outro layout. Flask, FastAPI, Django, Express e afins vão para `src/`. |
 | "Movo para `src/` no final, quando o código estiver pronto" | Arquivo editado e movido depois aparece como delete + add, e o histórico some do diff. Mova primeiro, intacto. |
+| "Protejo só `/admin/*`; as outras rotas exigem que o login emita credencial, fica como trabalho separado" | Emitir e exigir credencial é a T-16, e faz parte desta Fase 3. Toda rota listada no finding AP-05 recebe guard. |
+| "O endpoint que executa SQL livre fica, só que protegido por admin" | Guard não resolve execução arbitrária: um token vazado vira acesso total ao banco. O endpoint é **removido** (BC obrigatório). |
+| "A política de senha muda o contrato, deixo como residual" | Se a senha curta é ocorrência de um finding HIGH/CRITICAL, ela fecha junto com o finding. |
+| "Adicionar `token` na resposta do `/login` quebra o cliente" | Chave nova no JSON é aditiva: nenhum cliente existente quebra. Não é breaking change. |
+| "O usuário pode recusar o BC, então já registro como residual" | BC obrigatório recusado no GATE não vira residual: a Fase 3 termina com o critério "Zero CRITICAL/HIGH" **falho**, e você diz isso. |
 
 ---
 
@@ -125,6 +131,8 @@ Leia `references/02-catalogo-anti-patterns.md` e `references/03-template-relator
 - ≥ 1 CRITICAL ou HIGH
 - Todo finding com `arquivo:linha` conferido
 - Detecção de APIs deprecated executada (mesmo que o resultado seja "nenhuma encontrada")
+- `Recommendation` de todo finding CRITICAL/HIGH cobre **todas** as ocorrências listadas. "Proposto como trabalho separado" ou "fica como risco" não é recomendação
+- Todo breaking change está marcado `[obrigatório]` (necessário para fechar CRITICAL/HIGH) ou `[opcional]` (MEDIUM/LOW)
 
 ### GATE — obrigatório
 
@@ -133,6 +141,8 @@ Pare. Use **AskUserQuestion** com estas opções:
 - **Prosseguir com a Fase 3** — refatora in-place na branch atual
 - **Commit de checkpoint e prosseguir** — `git add -A && git commit` do estado atual antes de tocar em qualquer coisa (é o mecanismo de rollback)
 - **Abortar** — fica só o relatório
+
+No texto da pergunta, liste os breaking changes `[obrigatório]` — prosseguir significa aplicá-los. Os `[opcional]` são aprovados ou recusados um a um (pergunta separada, `multiSelect`). Se o usuário recusar um BC obrigatório, avise antes de seguir: o finding correspondente vai terminar **não resolvido** e a validação final vai reprovar o critério "Zero CRITICAL/HIGH" — não existe a saída "registrar como residual".
 
 Não escreva nenhum arquivo de código enquanto essa pergunta não for respondida. Um "sim" implícito não existe: a resposta tem que vir do usuário.
 
@@ -159,7 +169,7 @@ Ordem fixa. Após **cada** onda: suba a app, rode `scripts/smoke.sh`, compare co
 | 2 | Camada de dados | T-02, T-05, T-13 |
 | 3 | Camada de negócio | T-03, T-04, T-08, T-14 |
 | 4 | Views / rotas | T-03, T-06 |
-| 5 | Error handling e validação | T-07, T-09, T-10 |
+| 5 | Error handling, validação e autenticação | T-07, T-09, T-10, T-16 |
 | 6 | Higiene | T-11, T-12 |
 
 Mova código com `git mv` quando for movimentação pura, para o diff mostrar rename em vez de delete+add. A onda 0 roda antes de qualquer edição: é ela que garante o rename com 100% de similaridade.
@@ -173,7 +183,8 @@ Siga `references/06-validacao.md`. Aprovação exige **todos**:
 - Código da aplicação dentro de `src/` e a app sobe a partir de outro diretório de trabalho (`04-guidelines-mvc.md` → Layout)
 - Estrutura de diretórios dentro de `src/` segue `04-guidelines-mvc.md`
 - Nenhum segredo literal restante no código-fonte
-- Zero finding CRITICAL ou HIGH remanescente
+- Rotas sensíveis exigem credencial: smoke anônimo devolve 401/403 em cada rota do finding AP-05, smoke com credencial (`SMOKE_HEADER`) devolve o status do baseline (`06-validacao.md` → Smoke autenticado)
+- Zero finding CRITICAL ou HIGH remanescente — finding com parte das ocorrências corrigida **conta como remanescente**
 
 Se algum critério falhar, **diga qual falhou e por quê**. Não declare sucesso parcial como sucesso.
 
@@ -194,7 +205,8 @@ CRITICAL: <n>/<n> | HIGH: <n>/<n> | MEDIUM: <n>/<n> | LOW: <n>/<n>
   [x|!] Application code under src/, boots from any working directory
   [x|!] All <N> endpoints match baseline status
   [x|!] No hardcoded secrets in source
-  [x|!] Zero CRITICAL/HIGH findings remaining
+  [x|!] Sensitive routes require credentials (anon <n>/<n> → 401/403, authenticated <n>/<n> = baseline)
+  [x|!] Zero CRITICAL/HIGH findings remaining (partial = remaining)
 ================================
 ```
 

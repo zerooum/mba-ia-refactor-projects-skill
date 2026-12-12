@@ -312,3 +312,32 @@ próprio smoke (task 11, categoria 5, usuário 4) e rodam por último em cada gr
 Total: 15 findings
 ================================
 ```
+
+## Resultado da refatoração (Fase 3)
+
+| Severidade | Resolvidos | Não resolvidos |
+|---|---|---|
+| CRITICAL | 4/4 | — |
+| HIGH | 4/4 | — |
+| MEDIUM | 4/4 | — |
+| LOW | 3/3 | — |
+
+Breaking changes aplicados: BC-1, BC-2, BC-3, BC-4, BC-5. Recusados: nenhum.
+Smoke anônimo: 18/18 rotas sensíveis → 401 (26 requisições do smoke; as 8 públicas inalteradas).
+Smoke autenticado (admin): 34/34 = baseline; bodies com as mesmas chaves e valores (exceto `password`, removido por BC-2, e `token`, agora assinado).
+
+Verificado à mão: usuário comum → 403 em rota admin e em recurso alheio, 200 no próprio; cadastro
+anônimo com `role=admin` → 403; token adulterado ou `fake-jwt-token-1` → 401; 6ª tentativa de login
+falha → 429; hash MD5 legado aceito no login e regravado como `scrypt`.
+
+Decisões e mudanças intencionais:
+- AP-14: `NotificationService` e `utils/helpers.py` **removidos** (nunca usados; ativar o serviço
+  inventaria envio de e-mail). Métodos de model (`validate_status`, `validate_priority`, `is_overdue`,
+  `is_admin`) e constantes passaram a ser a única implementação da regra.
+- Update de task/usuário/categoria valida igual ao create; mensagem de data inválida no update
+  passou a ser a do create (`... Use YYYY-MM-DD`).
+- Entrada malformada que dava 500 (traceback HTML) agora dá 400 JSON; rota inexistente devolve 404 JSON.
+- `?page=&per_page=` opt-in em `GET /tasks` e `GET /users`; sem os params a resposta é a de antes.
+- `md5` permanece em `src/models/user.py:45` **só para verificar** hash legado e migrá-lo no login.
+- Os segredos que estavam no código (`SECRET_KEY`, senha SMTP, senhas do seed) continuam no
+  histórico do git: considere-os vazados e rotacione.
