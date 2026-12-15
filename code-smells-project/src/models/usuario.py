@@ -1,25 +1,24 @@
-import re
 from dataclasses import dataclass
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from models.constantes import SENHA_MIN_LEN, TIPO_ADMIN, TIPO_CLIENTE
-from models.errors import ValidationError
+from models.constantes import TIPO_ADMIN
+from models.errors import ProibidoError, ValidacaoError
 
-EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+SENHA_MIN_LEN = 8
 
 
 @dataclass
 class Usuario:
-    id: int | None
+    id: int
     nome: str
     email: str
     senha_hash: str
-    tipo: str = TIPO_CLIENTE
-    criado_em: str | None = None
+    tipo: str
+    criado_em: str
 
     @classmethod
-    def from_row(cls, row) -> "Usuario":
+    def from_row(cls, row):
         return cls(
             id=row["id"],
             nome=row["nome"],
@@ -29,21 +28,25 @@ class Usuario:
             criado_em=row["criado_em"],
         )
 
-    @property
-    def is_admin(self) -> bool:
-        return self.tipo == TIPO_ADMIN
+    def verificar_senha(self, senha):
+        return check_password_hash(self.senha_hash or "", senha)
 
-    @staticmethod
-    def validar_email(email: str) -> None:
-        if not EMAIL_RE.match(email):
-            raise ValidationError("Email inválido")
 
-    @staticmethod
-    def gerar_hash(senha: str) -> str:
-        """Política de senha + hash com salt (vale para senha nova)."""
-        if len(senha) < SENHA_MIN_LEN:
-            raise ValidationError(f"Senha deve ter ao menos {SENHA_MIN_LEN} caracteres")
-        return generate_password_hash(senha)
+def hash_senha(senha):
+    return generate_password_hash(senha)
 
-    def verificar_senha(self, senha: str) -> bool:
-        return check_password_hash(self.senha_hash, senha)  # comparação em tempo constante
+
+def validar_politica_senha(senha):
+    if len(senha) < SENHA_MIN_LEN:
+        raise ValidacaoError(f"Senha deve ter ao menos {SENHA_MIN_LEN} caracteres")
+
+
+def tipo_eh_admin(tipo):
+    """Regra única de papel administrativo (entidade, token ou dict)."""
+    return tipo == TIPO_ADMIN
+
+
+def garantir_dono_ou_admin(ator, usuario_id):
+    """`ator` é o dict do token ({"id", "tipo"}). Levanta ProibidoError se não puder agir por usuario_id."""
+    if not tipo_eh_admin(ator.get("tipo")) and ator.get("id") != usuario_id:
+        raise ProibidoError("Acesso negado")

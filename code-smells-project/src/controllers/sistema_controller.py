@@ -1,9 +1,17 @@
+from models.constantes import VERSAO_API
+
+
 class SistemaController:
-    def __init__(self, sistema):
-        self.sistema = sistema
+    def __init__(self, repo, ambiente):
+        self.repo = repo
+        self.ambiente = ambiente
 
-    def contagens(self) -> dict:
-        return self.sistema.contagens()
+    def saude(self):
+        """Estado do serviço; `ok` False quando o banco não responde."""
+        contagens = self.repo.contagens()
+        if contagens is None:
+            return {"ok": False}
+        return {"ok": True, "counts": contagens, "versao": VERSAO_API, "ambiente": self.ambiente}
 
-    def resetar(self) -> None:
-        self.sistema.resetar()
+    def resetar_banco(self):
+        self.repo.resetar()

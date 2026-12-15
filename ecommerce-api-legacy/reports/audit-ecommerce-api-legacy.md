@@ -286,3 +286,35 @@ Boot com `--pending-deprecation --throw-deprecation`: nenhum `DEP0xxx`.
 Total: 19 findings
 ================================
 ```
+
+## Resultado da refatoração (Fase 3)
+
+| Severidade | Resolvidos | Não resolvidos |
+|---|---|---|
+| CRITICAL | 5/5 | — |
+| HIGH | 9/9 | — |
+| MEDIUM | 2/3 | AP-19 — residual: `SELECT` do relatório sem paginação (paginar mudaria o contrato de um relatório agregado por curso); headers, body limit, porta via env e rate limit (BC-4) aplicados |
+| LOW | 2/2 | — |
+
+Breaking changes aplicados: BC-1, BC-2, BC-3, BC-4. Recusados: nenhum.
+Smoke anônimo: 3/3 requisições às rotas sensíveis → 401 (`GET /api/admin/financial-report` ×2, `DELETE /api/users/1`); demais 5/5 = baseline. Smoke autenticado (admin): 8/8 = baseline.
+Teste manual: token de aluno → relatório 403, `DELETE` de outro usuário 403, `DELETE` próprio 200; checkout com e-mail existente e senha errada/ausente 401; senha com mesmo prefixo (colisão do `badCrypto`) 401; validações → 400; 21ª tentativa de login/min → 429; falha no meio da transação → rollback completo; `DELETE` de usuário remove matrículas e pagamentos.
+
+Itens mortos (AP-14) — `dead-items.sh`: 6/6 OK
+
+| Item | Destino | Consumidor(es) / prova |
+|---|---|---|
+| `utils.js:dbUser` | removido | — |
+| `utils.js:dbPass` | removido | — |
+| `utils.js:smtpUser` | removido | — |
+| `utils.js:totalRevenue` | removido | receita calculada só em `src/models/financialReportModel.js` via `isPaid` |
+| `utils.js:globalCache` | removido | — |
+| `utils.js:logAndCache` | removido | log via `src/infra/logger.js` |
+
+Decisões registradas:
+- Onda 0 sem `git mv`: o código já estava em `src/`.
+- Checkout cobra antes de gravar; usuário novo + matrícula + pagamento + auditoria em uma transação. Pagamento recusado não deixa mais usuário criado sem matrícula.
+- Relatório: 1 query com `LEFT JOIN`, ordem determinística (curso, matrícula); mesmas chaves (`course`, `revenue`, `students[].student`, `students[].paid`).
+- Erros continuam em texto puro; 500 genérico (`Erro interno`) com detalhe só no log.
+- `npm audit fix` (sem `--force`): express 4.22.3 corrige `body-parser`/`qs`. Restam vulnerabilidades em `tar`/`node-gyp`, cadeia de build do `sqlite3` 5 — correção exige `sqlite3` 6 (major), fora do escopo.
+- A chave `pk_live_…`, que estava commitada, precisa ser rotacionada no gateway: tirar do código não a apaga do histórico do git.

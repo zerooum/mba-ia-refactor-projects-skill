@@ -1,15 +1,22 @@
-"""Valores de domínio nomeados. Cada literal de regra existe uma vez só."""
+"""Valores de domínio nomeados (fonte única)."""
 
 VERSAO_API = "1.0.0"
 
+CATEGORIAS_VALIDAS = ["informatica", "moveis", "vestuario", "geral", "eletronicos", "livros"]
+CATEGORIA_PADRAO = "geral"
 NOME_PRODUTO_MIN = 2
 NOME_PRODUTO_MAX = 200
-CATEGORIA_PADRAO = "geral"
-CATEGORIAS_VALIDAS = ("informatica", "moveis", "vestuario", "geral", "eletronicos", "livros")
 
-STATUS_PEDIDO = ("pendente", "aprovado", "enviado", "entregue", "cancelado")
+TIPO_CLIENTE = "cliente"
+TIPO_ADMIN = "admin"
+
+STATUS_PENDENTE = "pendente"
 STATUS_APROVADO = "aprovado"
+STATUS_ENVIADO = "enviado"
+STATUS_ENTREGUE = "entregue"
 STATUS_CANCELADO = "cancelado"
+STATUS_PEDIDO = [STATUS_PENDENTE, STATUS_APROVADO, STATUS_ENVIADO, STATUS_ENTREGUE, STATUS_CANCELADO]
+STATUS_INICIAL = STATUS_PENDENTE
 
 # (faturamento mínimo exclusivo, taxa) — da maior faixa para a menor
 FAIXAS_DESCONTO = (
@@ -17,14 +24,3 @@ FAIXAS_DESCONTO = (
     (5_000, 0.05),
     (1_000, 0.02),
 )
-
-SENHA_MIN_LEN = 8
-TIPO_ADMIN = "admin"
-TIPO_CLIENTE = "cliente"
-
-
-def calcular_desconto(faturamento: float) -> float:
-    for minimo, taxa in FAIXAS_DESCONTO:
-        if faturamento > minimo:
-            return faturamento * taxa
-    return 0

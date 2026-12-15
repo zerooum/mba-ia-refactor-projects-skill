@@ -1,4 +1,3 @@
-"""Tradução central de exceções para JSON. Detalhe interno vai para o log, nunca para o cliente."""
 import logging
 
 from flask import jsonify
@@ -9,16 +8,16 @@ from models.errors import DomainError
 log = logging.getLogger(__name__)
 
 
-def register_error_handlers(app) -> None:
+def register_error_handlers(app):
     @app.errorhandler(DomainError)
-    def _dominio(e: DomainError):
-        return jsonify({"erro": e.mensagem, "sucesso": False}), e.status
+    def _dominio(e):
+        return jsonify({"erro": str(e), "sucesso": False}), e.status
 
     @app.errorhandler(HTTPException)
-    def _http(e: HTTPException):
+    def _http(e):
         return jsonify({"erro": e.description, "sucesso": False}), e.code
 
     @app.errorhandler(Exception)
-    def _inesperado(e: Exception):
+    def _inesperado(e):
         log.exception("erro não tratado")
-        return jsonify({"erro": "Erro interno", "sucesso": False}), 500
+        return jsonify({"erro": "Erro interno do servidor", "sucesso": False}), 500

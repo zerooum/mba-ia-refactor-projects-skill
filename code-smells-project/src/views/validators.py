@@ -1,108 +1,107 @@
-"""Validação de formato da entrada HTTP (presença e tipo). Invariantes de domínio ficam nos models."""
+"""Validação de formato e tipo da entrada HTTP. Invariantes de domínio ficam nos models."""
+import re
+
 from flask import request
 
 from models.constantes import CATEGORIA_PADRAO
-from models.errors import ValidationError
+from models.errors import ValidacaoError
+
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
-def _numero(valor) -> bool:
+def corpo_json():
+    dados = request.get_json(silent=True)
+    return dados if isinstance(dados, dict) else None
+
+
+def _numero(valor):
     return isinstance(valor, (int, float)) and not isinstance(valor, bool)
 
 
-def _inteiro(valor) -> bool:
+def _inteiro(valor):
     return isinstance(valor, int) and not isinstance(valor, bool)
 
 
-def corpo_json() -> dict | None:
-    dados = request.get_json(silent=True)
-    if dados is not None and not isinstance(dados, dict):
-        raise ValidationError("Dados inválidos")
-    return dados
-
-
-def produto_input() -> dict:
-    """Mesma regra no cadastro e na atualização."""
-    dados = corpo_json()
+def produto(dados):
+    """Mesma regra para create e update. Devolve os campos normalizados."""
     if not dados:
-        raise ValidationError("Dados inválidos")
-    for campo, mensagem in (("nome", "Nome é obrigatório"), ("preco", "Preço é obrigatório"),
-                            ("estoque", "Estoque é obrigatório")):
-        if campo not in dados:
-            raise ValidationError(mensagem)
-    produto = {
-        "nome": dados["nome"],
-        "descricao": dados.get("descricao", ""),
-        "preco": dados["preco"],
-        "estoque": dados["estoque"],
-        "categoria": dados.get("categoria", CATEGORIA_PADRAO),
-    }
-    if not isinstance(produto["nome"], str):
-        raise ValidationError("Nome deve ser texto")
-    if not isinstance(produto["descricao"], str):
-        raise ValidationError("Descrição deve ser texto")
-    if not _numero(produto["preco"]):
-        raise ValidationError("Preço deve ser numérico")
-    if not _inteiro(produto["estoque"]):
-        raise ValidationError("Estoque deve ser inteiro")
-    if not isinstance(produto["categoria"], str):
-        raise ValidationError("Categoria deve ser texto")
-    return produto
+        raise ValidacaoError("Dados inválidos")
+    if "nome" not in dados:
+        raise ValidacaoError("Nome é obrigatório")
+    if "preco" not in dados:
+        raise ValidacaoError("Preço é obrigatório")
+    if "estoque" not in dados:
+        raise ValidacaoError("Estoque é obrigatório")
+    nome, descricao = dados["nome"], dados.get("descricao", "")
+    preco, estoque = dados["preco"], dados["estoque"]
+    categoria = dados.get("categoria", CATEGORIA_PADRAO)
+    if not isinstance(nome, str):
+        raise ValidacaoError("Nome deve ser texto")
+    if not isinstance(descricao, str):
+        raise ValidacaoError("Descrição deve ser texto")
+    if not _numero(preco):
+        raise ValidacaoError("Preço deve ser numérico")
+    if not _inteiro(estoque):
+        raise ValidacaoError("Estoque deve ser inteiro")
+    if not isinstance(categoria, str):
+        raise ValidacaoError("Categoria deve ser texto")
+    return nome, descricao, preco, estoque, categoria
 
 
-def _float_param(nome: str) -> float | None:
-    valor = request.args.get(nome)
+def preco_query(nome):
+    valor = request.args.get(nome, None)
     if not valor:
         return None
     try:
         return float(valor)
     except ValueError:
-        raise ValidationError(f"{nome} deve ser numérico") from None
+        raise ValidacaoError(f"{nome} deve ser numérico")
 
 
-def busca_input() -> dict:
-    return {
-        "termo": request.args.get("q", ""),
-        "categoria": request.args.get("categoria"),
-        "preco_min": _float_param("preco_min"),
-        "preco_max": _float_param("preco_max"),
-    }
-
-
-def _texto(dados: dict, campo: str) -> str:
-    valor = dados.get(campo, "")
-    if not isinstance(valor, str):
-        raise ValidationError(f"{campo} deve ser texto")
-    return valor
-
-
-def usuario_input() -> dict:
-    dados = corpo_json()
+def cadastro_usuario(dados):
     if not dados:
-        raise ValidationError("Dados inválidos")
-    return {"nome": _texto(dados, "nome"), "email": _texto(dados, "email"), "senha": _texto(dados, "senha")}
+        raise ValidacaoError("Dados inválidos")
+    nome, email, senha = dados.get("nome", ""), dados.get("email", ""), dados.get("senha", "")
+    if not all(isinstance(v, str) for v in (nome, email, senha)):
+        raise ValidacaoError("Nome, email e senha devem ser texto")
+    if not nome or not email or not senha:
+        raise ValidacaoError("Nome, email e senha são obrigatórios")
+    if not _EMAIL.match(email):
+        raise ValidacaoError("Email inválido")
+    return nome, email, senha
 
 
-def login_input() -> dict:
-    dados = corpo_json() or {}
-    return {"email": _texto(dados, "email"), "senha": _texto(dados, "senha")}
+def credenciais(dados):
+    dados = dados or {}
+    email, senha = dados.get("email", ""), dados.get("senha", "")
+    if not isinstance(email, str) or not isinstance(senha, str) or not email or not senha:
+        raise ValidacaoError("Email e senha são obrigatórios")
+    return email, senha
 
 
-def pedido_input() -> dict:
-    dados = corpo_json()
+def pedido(dados):
     if not dados:
-        raise ValidationError("Dados inválidos")
-    usuario_id = dados.get("usuario_id")
-    itens = dados.get("itens", [])
-    if usuario_id is not None and not _inteiro(usuario_id):
-        raise ValidationError("Usuario ID deve ser inteiro")
+        raise ValidacaoError("Dados inválidos")
+    usuario_id, itens = dados.get("usuario_id"), dados.get("itens", [])
+    if not usuario_id:
+        raise ValidacaoError("Usuario ID é obrigatório")
+    if not _inteiro(usuario_id):
+        raise ValidacaoError("Usuario ID deve ser inteiro")
+    if not itens:
+        raise ValidacaoError("Pedido deve ter pelo menos 1 item")
     if not isinstance(itens, list):
-        raise ValidationError("Itens deve ser uma lista")
+        raise ValidacaoError("Itens deve ser uma lista")
+    normalizados = []
     for item in itens:
-        if not (isinstance(item, dict) and _inteiro(item.get("produto_id"))
-                and _inteiro(item.get("quantidade"))):
-            raise ValidationError("Cada item precisa de produto_id e quantidade inteiros")
-    return {"usuario_id": usuario_id, "itens": itens}
+        if not isinstance(item, dict) or not _inteiro(item.get("produto_id")):
+            raise ValidacaoError("Cada item precisa de produto_id inteiro")
+        quantidade = item.get("quantidade")
+        if not _inteiro(quantidade) or quantidade <= 0:
+            raise ValidacaoError("Quantidade deve ser inteiro maior que zero")
+        normalizados.append({"produto_id": item["produto_id"], "quantidade": quantidade})
+    return usuario_id, normalizados
 
 
-def status_input() -> str:
-    return _texto(corpo_json() or {}, "status")
+def status_pedido(dados):
+    status = (dados or {}).get("status", "")
+    return status if isinstance(status, str) else ""

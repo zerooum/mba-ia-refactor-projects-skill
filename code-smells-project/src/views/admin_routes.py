@@ -2,22 +2,19 @@ import logging
 
 from flask import Blueprint, jsonify
 
-from middlewares.auth import require_role
-from models.constantes import TIPO_ADMIN
+from middlewares.auth import require_admin
 
 log = logging.getLogger(__name__)
 
 
-def make_admin_routes(controller) -> Blueprint:
+def make_admin_routes(controller):
     bp = Blueprint("admin", __name__)
 
     @bp.post("/admin/reset-db")
-    @require_role(TIPO_ADMIN)
+    @require_admin
     def reset_database():
-        controller.resetar()
+        controller.resetar_banco()
         log.warning("!!! BANCO DE DADOS RESETADO !!!")
         return jsonify({"mensagem": "Banco de dados resetado", "sucesso": True}), 200
-
-    # POST /admin/query removida (BC-2): executava SQL arbitrário vindo do corpo da requisição.
 
     return bp

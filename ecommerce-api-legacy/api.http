@@ -1,5 +1,15 @@
 @baseUrl = http://localhost:3000
 
+### Login (admin do seed: ADMIN_EMAIL / ADMIN_SEED_PASSWORD do .env)
+# @name login
+POST {{baseUrl}}/api/login
+Content-Type: application/json
+
+{
+  "eml": "admin@fullcycle.com.br",
+  "pwd": "<ADMIN_SEED_PASSWORD>"
+}
+
 ### Checkout - sucesso
 POST {{baseUrl}}/api/checkout
 Content-Type: application/json
@@ -19,13 +29,15 @@ Content-Type: application/json
 {
   "usr": "João",
   "eml": "joao@teste.com",
-  "pwd": "123",
+  "pwd": "senhaforte",
   "c_id": 1,
   "card": "5111222233334444"
 }
 
-### Relatório financeiro administrativo
+### Relatório financeiro administrativo (admin)
 GET {{baseUrl}}/api/admin/financial-report
+Authorization: Bearer {{login.response.body.token}}
 
-### Deletar usuário
+### Deletar usuário (dono ou admin)
 DELETE {{baseUrl}}/api/users/1
+Authorization: Bearer {{login.response.body.token}}

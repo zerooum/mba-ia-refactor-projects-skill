@@ -1,1 +1,3 @@
 .refactor-arch/
+node_modules/
+.env

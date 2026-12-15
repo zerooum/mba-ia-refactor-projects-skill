@@ -1,14 +1,13 @@
 from flask import Blueprint, jsonify
 
-from middlewares.auth import require_role
-from models.constantes import TIPO_ADMIN
+from middlewares.auth import require_admin
 
 
-def make_relatorio_routes(controller) -> Blueprint:
+def make_relatorio_routes(controller):
     bp = Blueprint("relatorios", __name__)
 
     @bp.get("/relatorios/vendas")
-    @require_role(TIPO_ADMIN)
+    @require_admin
     def relatorio_vendas():
         return jsonify({"dados": controller.vendas(), "sucesso": True}), 200
 

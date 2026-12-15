@@ -2,10 +2,8 @@ from flask import Blueprint, jsonify
 
 from models.constantes import VERSAO_API
 
-AMBIENTE = "producao"
 
-
-def make_sistema_routes(controller) -> Blueprint:
+def make_sistema_routes(controller):
     bp = Blueprint("sistema", __name__)
 
     @bp.get("/")
@@ -25,12 +23,15 @@ def make_sistema_routes(controller) -> Blueprint:
 
     @bp.get("/health")
     def health_check():
+        saude = controller.saude()
+        if not saude["ok"]:
+            return jsonify({"status": "erro", "detalhes": "banco indisponível"}), 500
         return jsonify({
             "status": "ok",
             "database": "connected",
-            "counts": controller.contagens(),
-            "versao": VERSAO_API,
-            "ambiente": AMBIENTE,
+            "counts": saude["counts"],
+            "versao": saude["versao"],
+            "ambiente": saude["ambiente"],
         }), 200
 
     return bp

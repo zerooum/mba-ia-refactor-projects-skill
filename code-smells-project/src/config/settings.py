@@ -1,4 +1,4 @@
-"""Configuração da aplicação, lida do ambiente (.env na raiz do projeto)."""
+"""Configuração da aplicação, lida do ambiente (e de `.env` na raiz do projeto)."""
 import os
 from pathlib import Path
 
@@ -8,29 +8,34 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(PROJECT_ROOT / ".env")
 
 
-def _obrigatoria(nome: str) -> str:
+def _obrigatoria(nome):
     valor = os.getenv(nome)
     if not valor:
-        raise RuntimeError(
-            f"Variável de ambiente {nome} não definida. Copie .env.example para .env e preencha."
-        )
+        raise RuntimeError(f"variável de ambiente obrigatória ausente: {nome} (veja .env.example)")
     return valor
 
 
-def _caminho(valor: str) -> str:
-    caminho = Path(valor)
+def _bool(nome, padrao="false"):
+    return os.getenv(nome, padrao).strip().lower() in ("1", "true", "yes", "on")
+
+
+def _lista(nome):
+    return [item.strip() for item in os.getenv(nome, "").split(",") if item.strip()]
+
+
+def _caminho(nome, padrao):
+    caminho = Path(os.getenv(nome, padrao))
     return str(caminho if caminho.is_absolute() else PROJECT_ROOT / caminho)
 
 
 class Settings:
     def __init__(self):
         self.SECRET_KEY = _obrigatoria("SECRET_KEY")
-        self.DEBUG = os.getenv("DEBUG", "false").lower() == "true"
-        self.HOST = os.getenv("HOST", "0.0.0.0")
+        self.ADMIN_SEED_PASSWORD = _obrigatoria("ADMIN_SEED_PASSWORD")
+        self.DEBUG = _bool("DEBUG")
+        self.HOST = os.getenv("HOST", "127.0.0.1")
         self.PORT = int(os.getenv("PORT", "5000"))
-        self.DB_PATH = _caminho(os.getenv("DB_PATH", "loja.db"))
-        self.CORS_ORIGINS = os.getenv("CORS_ORIGINS", "*")
-        self.TOKEN_MAX_AGE = int(os.getenv("TOKEN_MAX_AGE", "28800"))
-        # senhas do seed: só exigidas quando o banco é criado vazio
-        self.ADMIN_SEED_PASSWORD = os.getenv("ADMIN_SEED_PASSWORD")
-        self.CLIENTE_SEED_PASSWORD = os.getenv("CLIENTE_SEED_PASSWORD")
+        self.DB_PATH = _caminho("DB_PATH", "loja.db")
+        self.CORS_ORIGINS = _lista("CORS_ORIGINS")
+        self.TOKEN_MAX_AGE = int(os.getenv("TOKEN_MAX_AGE", "3600"))
+        self.AMBIENTE = os.getenv("AMBIENTE", "producao")

@@ -1,34 +1,32 @@
-from models.errors import NotFoundError
-from models.produto import Produto
+from models.errors import NaoEncontradoError
+from models.produto import validar_produto
 
 
 class ProdutoController:
-    def __init__(self, produtos):
-        self.produtos = produtos
+    def __init__(self, repo):
+        self.repo = repo
 
-    def listar(self) -> list[Produto]:
-        return self.produtos.listar()
+    def listar(self):
+        return self.repo.listar()
 
-    def obter(self, produto_id: int) -> Produto:
-        produto = self.produtos.buscar_por_id(produto_id)
+    def obter(self, produto_id):
+        produto = self.repo.buscar_por_id(produto_id)
         if produto is None:
-            raise NotFoundError("Produto não encontrado")
+            raise NaoEncontradoError("Produto não encontrado")
         return produto
 
-    def buscar(self, termo: str, categoria: str | None, preco_min: float | None,
-               preco_max: float | None) -> list[Produto]:
-        return self.produtos.buscar(termo, categoria, preco_min, preco_max)
+    def buscar(self, termo, categoria=None, preco_min=None, preco_max=None):
+        return self.repo.buscar(termo, categoria, preco_min, preco_max)
 
-    def criar(self, nome: str, descricao: str, preco: float, estoque: int, categoria: str) -> int:
-        Produto(None, nome, descricao, preco, estoque, categoria).validar()
-        return self.produtos.inserir(nome, descricao, preco, estoque, categoria)
+    def criar(self, nome, descricao, preco, estoque, categoria):
+        validar_produto(nome, preco, estoque, categoria)
+        return self.repo.inserir(nome, descricao, preco, estoque, categoria)
 
-    def atualizar(self, produto_id: int, nome: str, descricao: str, preco: float, estoque: int,
-                  categoria: str) -> None:
+    def atualizar(self, produto_id, nome, descricao, preco, estoque, categoria):
         self.obter(produto_id)
-        Produto(produto_id, nome, descricao, preco, estoque, categoria).validar()
-        self.produtos.atualizar(produto_id, nome, descricao, preco, estoque, categoria)
+        validar_produto(nome, preco, estoque, categoria)
+        self.repo.atualizar(produto_id, nome, descricao, preco, estoque, categoria)
 
-    def remover(self, produto_id: int) -> None:
+    def remover(self, produto_id):
         self.obter(produto_id)
-        self.produtos.remover(produto_id)
+        self.repo.remover(produto_id)
