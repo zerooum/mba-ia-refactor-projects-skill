@@ -1,5 +1,0 @@
-.refactor-arch/
-.env
-instance/
-__pycache__/
-*.pyc

@@ -170,7 +170,35 @@ rg -n "require_(auth|role|owner)|requireAuth|requireRole" src
 
 Cruze também o relatório com o código: **cada ocorrência** de cada finding CRITICAL/HIGH foi tratada? Finding com parte das ocorrências corrigida é **não resolvido**.
 
-Todos vazios + smoke verde = Fase 3 aprovada.
+### Itens mortos (AP-14)
+
+Cruzar "no olho" não basta para AP-14: o item morto continua no arquivo, a regra é reescrita em outra camada, e a leitura do relatório conclui que foi "ativado". Prove com o script.
+
+Na Fase 3.1 (plano), escreva `.refactor-arch/itens-mortos.tsv` com **uma linha por símbolo** listado nas Occurrences do AP-14 — o destino vem da Recommendation:
+
+```
+# SIMBOLO<TAB>DESTINO<TAB>ARQUIVO_DONO<TAB>PADRAO_DA_REGRA
+is_admin	ativar	models/user.py	(==|!=)[[:space:]]*ADMIN_ROLE
+is_overdue	ativar	models/task.py	-
+NotificationService	remover	-	-
+```
+
+- `ARQUIVO_DONO` é relativo a `src/`; `-` para `remover`.
+- `PADRAO_DA_REGRA` é uma regex ERE do **corpo** da regra, para pegar cópias com outro nome ou inline. Preencha sempre que a regra couber numa expressão (comparação de papel, conjunto de status, cálculo de atraso). `-` só para itens sem corpo reconhecível (classe, dependência).
+
+```bash
+bash .claude/skills/refactor-arch/scripts/dead-items.sh   # padrão: .refactor-arch/itens-mortos.tsv src
+```
+
+Por item, o script reprova (`FAIL`, exit 1) quando:
+- `remover` e o símbolo ainda aparece em `src/`;
+- `ativar` e o símbolo é **redefinido** em outro arquivo (função homônima = regra reescrita);
+- `ativar` e não há **nenhum uso fora do arquivo dono** (ativado sem consumidor);
+- `ativar` e `PADRAO_DA_REGRA` casa fora do arquivo dono (cópia inline ou helper paralelo).
+
+Qualquer `FAIL` deixa o AP-14 **não resolvido**. Não ajuste o TSV para o script passar (trocar `ativar` por `remover` sem apagar o código, afrouxar o padrão): o TSV espelha a Recommendation do relatório; se o destino mudou, a mudança vai para "Decisões" com o motivo.
+
+Todos vazios + `dead-items.sh` OK + smoke verde = Fase 3 aprovada.
 
 ---
 

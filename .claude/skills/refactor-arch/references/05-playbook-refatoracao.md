@@ -198,10 +198,59 @@ def criar_produto():
 **Cuidados**
 - Regra que valida **o dado em si** (faixa, formato, invariante) vai para o Model. Regra que coordena **o caso de uso** (verificar estoque, aplicar desconto, notificar) vai para o Controller.
 - Se a mesma regra existia duplicada entre create e update, ela passa a existir uma vez só — e as duas rotas passam a se comportar igual. **Isso muda o comportamento do update**: registre como mudança intencional no relatório final.
-- Quando existir método de model já implementado e nunca chamado (AP-14), use-o em vez de escrever lógica nova.
+- Quando existir método de model já implementado e nunca chamado (AP-14), use-o em vez de escrever lógica nova — ver "Item morto" abaixo.
 - `ValidationError` é exceção de domínio, mapeada para 400 pelo error handler (T-07). O Model continua sem conhecer HTTP.
 
 **Validar:** o handler tem ≤ 8 linhas; o controller é chamável de um script sem Flask; smoke preserva os status codes.
+
+### Item morto (AP-14): ligar ou remover
+
+Todo símbolo listado no finding AP-14 termina em um de dois estados. Não existe terceiro ("continua lá, a regra foi feita em outro lugar").
+
+| Destino | Estado final exigido |
+|---|---|
+| `ativar` | Definido **só** no arquivo dono; chamado por pelo menos um consumidor fora dele; **nenhuma** cópia da regra (inline, helper com outro nome, função homônima em outra camada) sobrevive |
+| `remover` | O símbolo não aparece em lugar nenhum de `src/` |
+
+**Antes** — método de model morto, regra reescrita em duas camadas
+```python
+# models/user.py
+def is_admin(self):                     # nunca chamado
+    return self.role == ADMIN_ROLE
+
+# middlewares/auth.py
+def is_admin(actor):                    # cópia homônima
+    return bool(actor) and actor.get('role') == ADMIN_ROLE
+
+# services/user_service.py
+def _is_admin(actor):                   # cópia com outro nome
+    return bool(actor) and actor.get('role') == ADMIN_ROLE
+```
+
+**Depois** — o model é a única implementação; quem tem só o papel (token, dict) chama a forma pura dele
+```python
+# models/user.py
+class User(db.Model):
+    @staticmethod
+    def role_is_admin(role) -> bool:    # regra única, sem depender da entidade
+        return role == ADMIN_ROLE
+
+    def is_admin(self) -> bool:         # entidade delega para a mesma regra
+        return User.role_is_admin(self.role)
+
+# middlewares/auth.py e services/user_service.py
+from models.user import User
+if not User.role_is_admin(actor.get('role')): ...
+```
+
+**Passos**
+1. Para cada item `ativar`, levante as cópias pelo **corpo** da regra (`rg -n "== *ADMIN_ROLE"`), não só pelo nome. Função homônima em outra camada, `_helper` privado e condição inline são todas cópias.
+2. Troque **cada** cópia por chamada ao item e apague a cópia.
+3. Chamador sem a entidade (tem dict do token, id, payload) **não** justifica helper paralelo: exponha no model a forma pura da regra (`staticmethod`/função do módulo) e faça o método de instância delegar para ela. Só carregue a entidade do banco se o chamador já precisar dela por outro motivo.
+4. Item sem consumidor legítimo (ativá-lo inventaria comportamento, ex.: envio de e-mail) → `remover`.
+5. Registre a linha em `.refactor-arch/itens-mortos.tsv` (formato em `06-validacao.md` → Itens mortos).
+
+**Validar:** `bash .claude/skills/refactor-arch/scripts/dead-items.sh` sai com 0.
 
 ---
 

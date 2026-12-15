@@ -1,6 +1,6 @@
-from infra.database import db
-from models.constants import TASK_STATUSES, CLOSED_STATUSES, MIN_PRIORITY, MAX_PRIORITY
-from models.clock import utc_now
+from database import db
+from datetime import datetime
+import json
 
 class Task(db.Model):
     __tablename__ = 'tasks'
@@ -12,8 +12,8 @@ class Task(db.Model):
     priority = db.Column(db.Integer, default=3)
     user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
     category_id = db.Column(db.Integer, db.ForeignKey('categories.id'), nullable=True)
-    created_at = db.Column(db.DateTime, default=utc_now)
-    updated_at = db.Column(db.DateTime, default=utc_now, onupdate=utc_now)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     due_date = db.Column(db.DateTime, nullable=True)
     tags = db.Column(db.String(500), nullable=True)
 
@@ -35,14 +35,26 @@ class Task(db.Model):
         data['tags'] = self.tags.split(',') if self.tags else []
         return data
 
-    @staticmethod
-    def validate_status(new_status):
-        return new_status in TASK_STATUSES
+    def validate_status(self, new_status):
+        valid = ['pending', 'in_progress', 'done', 'cancelled']
+        if new_status in valid:
+            return True
+        else:
+            return False
 
-    @staticmethod
-    def validate_priority(p):
-        return MIN_PRIORITY <= p <= MAX_PRIORITY
+    def validate_priority(self, p):
+        if p >= 1 and p <= 5:
+            return True
+        return False
 
-    def is_overdue(self, now=None):
-        now = now or utc_now()
-        return bool(self.due_date) and self.due_date < now and self.status not in CLOSED_STATUSES
+    def is_overdue(self):
+        if self.due_date:
+            if self.due_date < datetime.utcnow():
+                if self.status != 'done' and self.status != 'cancelled':
+                    return True
+                else:
+                    return False
+            else:
+                return False
+        else:
+            return False

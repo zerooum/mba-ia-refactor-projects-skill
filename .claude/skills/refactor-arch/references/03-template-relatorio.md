@@ -179,7 +179,15 @@ O índice é o que permite ao usuário decidir no GATE sem abrir o arquivo.
 
 Breaking changes aplicados: <BC-n, ...>. Recusados: <BC-n, ... ou "nenhum">.
 Smoke anônimo: <n>/<n> rotas sensíveis → 401/403. Smoke autenticado: <n>/<n> = baseline.
+
+Itens mortos (AP-14) — `dead-items.sh`: <n>/<n> OK
+| Item | Destino | Consumidor(es) / prova |
+|---|---|---|
+| `<arquivo>:<símbolo>` | ativado | `<arquivo:linha>`, `<arquivo:linha>` |
+| `<arquivo>:<símbolo>` | removido | — |
 ````
+
+Cada símbolo das Occurrences do AP-14 aparece nessa tabela. "Ativado" sem `arquivo:linha` de quem chama não vale — é o que o `dead-items.sh` imprime como `OK ... N uso(s)`; liste esses usos.
 
 Nas linhas CRITICAL e HIGH, as palavras "parcial" e "residual" não existem: o finding está resolvido (todas as ocorrências) ou não resolvido (falha de validação). Finding não resolvido é reportado com `[!]` no bloco `PHASE 3`.
 
@@ -201,6 +209,8 @@ Nas linhas CRITICAL e HIGH, as palavras "parcial" e "residual" não existem: o f
 | Endpoint de SQL/código livre com recomendação "exigir admin" | Recomendação é remover a rota (BC obrigatório) |
 | BC necessário para fechar CRITICAL/HIGH marcado como opcional | Tag `[obrigatório — fecha AP-xx]` |
 | Matriz do AP-05 com `DELETE /recurso/<id>` em "dono ou admin" e `PUT /recurso/<id>` em "autenticado" | Escritas no mesmo recurso ficam na mesma classe (T-16 → Coerência por recurso) |
+| Recommendation do AP-14 "ativar o que é regra do domínio" sem dizer quem chama cada item | Um destino por símbolo: `ativar → <consumidores>` (e quais cópias somem) ou `remover` (catálogo → AP-14) |
+| Resultado da Fase 3 declara método de model "ativado" que segue sem chamador, com a regra reescrita em service/middleware | É não resolvido. `dead-items.sh` reprova; ligue o item às cópias ou remova-o |
 | "AP-16 parcial" / "AP-05 residual" no resultado da Fase 3 | CRITICAL/HIGH é resolvido ou não resolvido. Parcial = não resolvido |
 | Só salvar o arquivo, sem dizer nada no terminal | O terminal recebe sumário + índice + caminho do arquivo |
 | Seção de deprecated omitida quando nada foi achado | Escreva "Nenhuma API deprecated encontrada" — omitir esconde se a checagem rodou |
