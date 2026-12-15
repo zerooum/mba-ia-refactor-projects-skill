@@ -56,6 +56,8 @@ Valem nas 3 fases. Se um raciocínio seu levar a violar uma delas, o raciocínio
 | "A política de senha muda o contrato, deixo como residual" | Se a senha curta é ocorrência de um finding HIGH/CRITICAL, ela fecha junto com o finding. |
 | "Apagar exige ser dono, mas editar qualquer autenticado pode" | Editar um recurso alheio é IDOR do mesmo jeito. `PUT`, `PATCH` e `DELETE` do mesmo recurso recebem a mesma classe da matriz T-16. |
 | "Adicionar `token` na resposta do `/login` quebra o cliente" | Chave nova no JSON é aditiva: nenhum cliente existente quebra. Não é breaking change. |
+| "O método do model recebe a entidade, mas aqui só tenho o dict do token; escrevo um helper aqui mesmo" | Helper paralelo é a cópia que o AP-14 manda eliminar. Exponha a forma pura da regra no model (`staticmethod`/função do módulo), faça o método delegar e chame-a (T-04 → Item morto). |
+| "A regra de admin/status já está centralizada no service, então o AP-14 está resolvido" | Resolvido é o item listado ter consumidor ou sumir. Regra centralizada em outro lugar com o item ainda morto = duas implementações = não resolvido. |
 | "O usuário pode recusar o BC, então já registro como residual" | BC obrigatório recusado no GATE não vira residual: a Fase 3 termina com o critério "Zero CRITICAL/HIGH" **falho**, e você diz isso. |
 
 ---
@@ -133,6 +135,7 @@ Leia `references/02-catalogo-anti-patterns.md` e `references/03-template-relator
 - Todo finding com `arquivo:linha` conferido
 - Detecção de APIs deprecated executada (mesmo que o resultado seja "nenhuma encontrada")
 - `Recommendation` de todo finding CRITICAL/HIGH cobre **todas** as ocorrências listadas. "Proposto como trabalho separado" ou "fica como risco" não é recomendação
+- Finding AP-14: a Recommendation dá a **cada** símbolo listado um destino — `ativar → <quem passa a chamar>` ou `remover` (catálogo → AP-14)
 - Todo breaking change está marcado `[obrigatório]` (necessário para fechar CRITICAL/HIGH) ou `[opcional]` (MEDIUM/LOW)
 
 ### GATE — obrigatório
@@ -156,6 +159,8 @@ Leia `references/04-guidelines-mvc.md` e `references/05-playbook-refatoracao.md`
 ### 3.1 Planeje
 
 Escreva `.refactor-arch/plano-refatoracao.md` mapeando, em tabela: `finding (AP-xx) → transformação (T-xx) → arquivos afetados → onda`.
+
+Se houver finding AP-14, escreva também `.refactor-arch/itens-mortos.tsv`: uma linha por símbolo listado, com destino `ativar` (arquivo dono + regex do corpo da regra) ou `remover`; dependência do manifesto usa `dep-usar` ou `dep-remover` — formato em `06-validacao.md` → Itens mortos. Cada item `ativar` vira uma linha do plano com os consumidores que passam a chamá-lo.
 
 A estrutura alvo depende do nível de organização detectado na Fase 1 — `04-guidelines-mvc.md` traz a receita para cada nível. Monolito flat e projeto com camadas nominais **não recebem o mesmo tratamento**.
 
@@ -185,6 +190,7 @@ Siga `references/06-validacao.md`. Aprovação exige **todos**:
 - Estrutura de diretórios dentro de `src/` segue `04-guidelines-mvc.md`
 - Nenhum segredo literal restante no código-fonte
 - Rotas sensíveis exigem credencial: smoke anônimo devolve 401/403 em cada rota do finding AP-05, smoke com credencial (`SMOKE_HEADER`) devolve o status do baseline (`06-validacao.md` → Smoke autenticado)
+- Itens mortos do AP-14: `scripts/dead-items.sh` sai com 0 — cada item `ativar` tem consumidor e nenhuma cópia da regra; cada item `remover` sumiu (`06-validacao.md` → Itens mortos)
 - Zero finding CRITICAL ou HIGH remanescente — finding com parte das ocorrências corrigida **conta como remanescente**
 
 Se algum critério falhar, **diga qual falhou e por quê**. Não declare sucesso parcial como sucesso.
@@ -207,6 +213,7 @@ CRITICAL: <n>/<n> | HIGH: <n>/<n> | MEDIUM: <n>/<n> | LOW: <n>/<n>
   [x|!] All <N> endpoints match baseline status
   [x|!] No hardcoded secrets in source
   [x|!] Sensitive routes require credentials (anon <n>/<n> → 401/403, authenticated <n>/<n> = baseline)
+  [x|!] Dead items wired or removed (dead-items.sh: <n>/<n> OK | no AP-14 finding)
   [x|!] Zero CRITICAL/HIGH findings remaining (partial = remaining)
 ================================
 ```

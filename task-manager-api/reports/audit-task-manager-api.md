@@ -375,3 +375,58 @@ Matriz T-16, agrupada por recurso. Todas as escritas num mesmo recurso ficam na 
 Total: 16 findings
 ================================
 ```
+
+## Resultado da refatoração (Fase 3)
+
+| Severidade | Resolvidos | Não resolvidos |
+|---|---|---|
+| CRITICAL | 4/4 | — |
+| HIGH | 5/5 | — |
+| MEDIUM | 4/5 | AP-19, residual: o CORS agora vem de `CORS_ORIGINS` (default `*`, que mantém o comportamento atual). Rate limit no `/login` e paginação em `GET /tasks` não foram feitos: exigem dependência nova ou mudança de contrato e não estavam entre os BCs |
+| LOW | 2/2 | — |
+
+Breaking changes aplicados: BC-1, BC-2, BC-3, BC-4, BC-5, BC-6 e BC-7. Recusados: nenhum.
+
+Smoke:
+
+- **Anônimo:** 21/21 requisições às 19 rotas da matriz → 401. As 4 públicas (`/`, `/health` e os dois `/login`) ficaram iguais ao baseline.
+- **Autenticado como admin:** 25/25 iguais ao baseline. As chaves JSON são iguais, exceto `password` (BC-3).
+- **Manual:** 38/38 casos passaram:
+  - usuário comum em recurso alheio → 403 em PUT e DELETE (`/tasks`, `/users`), GET (`/users/<id>`, `/users/<id>/tasks`, `/reports/user/<id>`);
+  - rotas de admin → 403;
+  - autopromoção de `role`/`active` → 403;
+  - token adulterado ou `fake-jwt-token-1` → 401;
+  - BC-4, BC-5 e BC-7 → 400;
+  - login com hash MD5 legado → 200, e o hash é re-gravado em scrypt.
+- **N+1** (queries por requisição com seed de 10 tasks): `/tasks` = 2, `/users` = 3, `/categories` = 3, `/reports/summary` = 11. Nenhuma depende de N. Antes eram 1+2N, 1+N, 1+N e 13+N.
+
+Itens mortos (AP-14), `dead-items.sh`: 24/24 OK. As dependências do manifesto (`marshmallow`, `requests`, `python-dotenv`) são verificadas como `dep-remover`/`dep-usar`: o script olha o `requirements.txt` e as linhas de `import`, não a palavra solta. Assim, a menção a `marshmallow` no texto de uma task do seed (`src/seed.py:81`) não conta como uso. Na primeira execução, com essas linhas como `remover`, o script deu FAIL nesse texto de dado: era falso positivo e foi corrigido na skill. O código e o seed não foram alterados.
+
+| Item | Destino | Consumidor(es) / prova |
+|---|---|---|
+| `models/task.py:is_overdue` | ativado | `routes/serializers.py:25`, `:45`; `services/report_service.py:32`, `:80`; `services/task_service.py:45` |
+| `models/task.py:validate_status` | ativado | `services/task_service.py:70`, `:108` |
+| `models/task.py:validate_priority` | ativado | `services/task_service.py:72`, `:112` |
+| `models/user.py:is_admin` | ativado | `middlewares/auth.py:30`, `:41`; `services/task_service.py:143`; `services/user_service.py:69` |
+| `utils/helpers.py:format_date` | ativado | `routes/serializers.py:18`, `:44` |
+| `utils/helpers.py:calculate_percentage` | ativado | `services/report_service.py:45`, `:94`; `services/task_service.py:50` |
+| `utils/helpers.py:validate_email` | ativado | `services/user_service.py:47`, `:77` |
+| `VALID_STATUSES` (→ `models/task.py`) | ativado | `services/report_service.py:55`, `:72`; `services/task_service.py:47` |
+| `VALID_ROLES` (→ `models/user.py`) | ativado | `services/user_service.py:52`, `:87` |
+| `MIN_TITLE_LENGTH` / `MAX_TITLE_LENGTH` (→ `models/task.py`) | ativado | `services/task_service.py:150`, `:152` |
+| `MIN_PASSWORD_LENGTH` (→ `models/user.py`, = 8) | ativado | `services/user_service.py:10`, `:125` |
+| `DEFAULT_PRIORITY` (→ `models/task.py`) | ativado | `services/task_service.py:64` |
+| `DEFAULT_COLOR` (→ `models/category.py`) | ativado | `services/category_service.py:29` |
+| `python-dotenv` (import `dotenv`) | ativado (`dep-usar`) | `config/settings.py:5` |
+| `NotificationService`, `sanitize_string`, `generate_id`, `log_action`, `parse_date`, `is_valid_color`, `process_task_data` | removido | — |
+| `requests` | removido de `requirements.txt` (`dep-remover`) | — |
+| `marshmallow` | removido de `requirements.txt` (`dep-remover`) | — |
+
+Mudanças intencionais registradas:
+
+- Mensagem de data inválida no `PUT /tasks` unificada com a do `POST`: `Formato de data inválido. Use YYYY-MM-DD`.
+- Mensagem de senha curta unificada: `Senha deve ter no mínimo 8 caracteres`.
+- Erros 500 de commit passam a responder `{"error": "Erro interno"}` pelo handler central. O status continua o mesmo.
+- O valor de `token` no `/login` mudou de formato (BC-1).
+- `hashlib.md5` continua em um único ponto, `models/user.py:38`, só para verificar hashes legados e migrá-los no login (BC-4 aprovado).
+- **Rotacione** a `SECRET_KEY` e a senha SMTP antigas: elas continuam no histórico do git.

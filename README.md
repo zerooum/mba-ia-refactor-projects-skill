@@ -245,7 +245,8 @@ refactor-arch/
 │   └── 06-validacao.md                   # como subir a app, rodar o smoke e comparar
 └── scripts/
     ├── smoke.sh                          # chama todas as rotas e grava o status de cada uma (SMOKE_HEADER opcional para credencial)
-    └── compare.sh                        # compara os .status de duas execuções do smoke, rota a rota
+    ├── compare.sh                        # compara os .status de duas execuções do smoke, rota a rota
+    └── dead-items.sh                     # prova que cada item morto do AP-14 foi ligado a um consumidor ou removido
 ```
 
 **SKILL.md como roteiro, referências como conhecimento.** O `SKILL.md` diz *o que* fazer e em que ordem. O *como* fica nos arquivos de referência. Cada referência é lida só no início da fase que a usa.
@@ -299,7 +300,7 @@ Além da lista, o catálogo traz:
 **Solução:** a tabela de **guardas anti-falso-positivo** e a regra "o grep localiza, a leitura confirma". O relatório do projeto 2 registra que não há SQL injection, e o do projeto 3 classifica o `like` como LOW (só falta escapar `%`/`_`).
 
 **4. Projeto parcialmente organizado engana.** No `task-manager-api`, a existência de `services/` e `utils/` fazia parecer que as camadas estavam separadas, mas nenhuma rota importava esses módulos.
-**Solução:** três testes objetivos para o nível "camadas nominais" (o service é importado? a rota faz query? o método do model é chamado?), os anti-patterns AP-10 (camada pulada) e AP-14 (camada fantasma), e a exigência de registrar no plano, para cada módulo morto, se ele será usado ou removido. No projeto 3, `is_overdue` e `validate_*` foram reaproveitados, e `NotificationService`, `marshmallow` e `requests` foram removidos.
+**Solução:** três testes objetivos para o nível "camadas nominais" (o service é importado? a rota faz query? o método do model é chamado?), os anti-patterns AP-10 (camada pulada) e AP-14 (camada fantasma), e a exigência de registrar no plano, para cada módulo morto, se ele será usado ou removido. No projeto 3, `is_overdue`, `validate_*` e `is_admin` foram reaproveitados, e `NotificationService`, `marshmallow` e `requests` foram removidos. A primeira versão dessa regra não bastou — ver Desafio 8.
 
 **5. Validar sem testes automatizados.** Nenhum dos 3 projetos tem suíte de testes.
 **Solução:** capturar um baseline na Fase 1 (app rodando + `smoke.sh` em todas as rotas) e repetir o smoke depois de cada onda, comparando os arquivos `.status`. Uma onda que quebra algo é revertida antes da próxima.
@@ -320,6 +321,15 @@ Duas regras complementam essa correção:
 - **Coerência por recurso.** Na matriz da T-16, `PUT`, `PATCH` e `DELETE` do mesmo recurso ficam na mesma classe de permissão. Editar o recurso de outro usuário é IDOR tanto quanto apagá-lo, e a checagem de dono fica num helper único chamado por update e delete. No `task-manager-api`, isso deixa editar e apagar task restritos ao responsável ou admin (`TaskService._ensure_owner_or_admin`).
 - **Comparação portátil.** O GNU diff não tem `--include`, então `diff -r --include='*.status'` não serve para comparar duas execuções do smoke. A skill traz `scripts/compare.sh`, que lista cada rota divergente e sai com código 1 se houver diferença.
 
+**8. Item morto "ativado" sem ninguém chamar.** Na segunda execução, o relatório do `task-manager-api` tinha um finding HIGH AP-14 que mandava ativar `User.is_admin`. O método continuou sem nenhuma chamada em `models/user.py`, a regra de admin foi reescrita em `middlewares/auth.py` (função homônima `is_admin(actor)`), em `services/user_service.py` (`_is_admin`) e inline em `services/task_service.py`, e mesmo assim o relatório declarou o finding resolvido. Três falhas da skill permitiram isso: o catálogo aceitava "ativar o que é regra do domínio" sem dizer quem passaria a chamar cada item; o playbook só dizia "use o método do model", sem cobrir o caso em que o chamador tem o dict do token e não a entidade (foi aí que nasceu o helper paralelo); e a validação conferia "cada ocorrência tratada" só lendo o código.
+**Solução:**
+- **Destino por item.** A Recommendation do AP-14 dá a cada símbolo listado `ativar → <quem passa a chamar>` ou `remover`, e as cópias da regra são procuradas pelo corpo, não pelo nome. Virou mínimo de qualidade da Fase 2.
+- **Receita no playbook (T-04 → Item morto).** Estado final de `ativar`: definido só no arquivo dono, chamado fora dele, nenhuma cópia sobrevivendo. Chamador sem a entidade não justifica helper: o model expõe a forma pura da regra e o método de instância delega para ela.
+- **Prova por script.** Na Fase 3.1 a skill escreve `.refactor-arch/itens-mortos.tsv` (símbolo, destino, arquivo dono, regex do corpo da regra) e o `scripts/dead-items.sh` reprova item `ativar` redefinido em outro arquivo, sem consumidor ou com cópia da regra fora do dono, e item `remover` que ainda aparece. Rodado contra o código daquela execução, ele aponta `auth.py:20` e as três cópias. Virou critério da validação e linha do bloco `PHASE 3`.
+- **Dependências à parte.** Na terceira execução, o único FAIL foi `marshmallow`: o pacote tinha saído do `requirements.txt`, mas o grep da palavra casava com o texto de uma task do seed (`'Usar marshmallow ou pydantic'`). A skill não afrouxou o TSV e marcou o AP-14 como não resolvido. A correção foi no script: dependência usa `dep-remover`/`dep-usar`, que olham só o manifesto e as linhas de `import`/`require` (com o nome do módulo quando difere do pacote, `python-dotenv` → `dotenv`), e comentários não contam como uso.
+
+Na terceira execução do `task-manager-api`, `User.is_admin` é a única implementação da regra, chamada pelo guard de rota e pelos services de task e de usuário, e o `dead-items.sh` passa em 24/24 itens.
+
 No estado final dos 3 projetos, todos os findings CRITICAL/HIGH estão fechados.
 
 ---
@@ -328,15 +338,15 @@ No estado final dos 3 projetos, todos os findings CRITICAL/HIGH estão fechados.
 
 ### Resumo das auditorias
 
-Relatórios completos em `reports/audit-project-{1,2,3}.md` (cópias de `<projeto>/reports/audit-<projeto>.md`). Números da segunda execução, com a skill corrigida (Desafio 7).
+Relatórios completos em `reports/audit-project-{1,2,3}.md` (cópias de `<projeto>/reports/audit-<projeto>.md`). Projetos 1 e 2: números da segunda execução, com a skill corrigida (Desafio 7). Projeto 3: terceira execução, de 2026-12-14, com a skill corrigida também para itens mortos (Desafio 8).
 
 | Projeto | Stack detectada | Arquivos / LOC | Endpoints | CRITICAL | HIGH | MEDIUM | LOW | Total |
 |---|---|---|:-:|:-:|:-:|:-:|:-:|:-:|
 | `code-smells-project` | Python 3 + Flask 3.1.1 + `sqlite3` cru | 4 / 780 | 19 | 6 | 7 | 4 | 2 | **19** |
 | `ecommerce-api-legacy` | Node.js 22 + Express 4.22.1 + `sqlite3` 5.1.7 | 3 / 180 | 3 | 6 | 7 | 2 | 2 | **17** |
-| `task-manager-api` | Python 3 + Flask 3.0.0 + Flask-SQLAlchemy 3.1.1 | 15 / 1158 | 22 | 4 | 4 | 4 | 3 | **15** |
+| `task-manager-api` | Python 3.12 + Flask 3.0.0 + Flask-SQLAlchemy 3.1.1 | 14 / 1158 | 22 | 4 | 5 | 5 | 2 | **16** |
 
-Comparado à análise manual (16 / 16 / 15), a skill encontrou mais findings nos projetos 1 e 2 e o mesmo número no 3. A contagem não é 1 para 1: a skill agrupa ocorrências do mesmo anti-pattern em um finding (ex.: no projeto 3, camada pulada e fat controller viraram um finding só) e separa anti-patterns que a análise manual juntou, como acoplamento sem injeção de dependência (AP-08), camada pulada (AP-10) e configuração insegura (AP-19). Os promovidos a HIGH (AP-16 e AP-19 no projeto 2, AP-16 nos projetos 1 e 3) atingem login, cadastro de senha ou pagamento.
+Comparado à análise manual (16 / 16 / 15), a skill encontrou mais findings nos 3 projetos. A contagem não é 1 para 1: a skill agrupa ocorrências do mesmo anti-pattern em um finding (ex.: no projeto 3, camada pulada e fat controller viraram um finding só) e separa anti-patterns que a análise manual juntou, como acoplamento sem injeção de dependência (AP-08), camada pulada (AP-10) e configuração insegura (AP-19). Os promovidos a HIGH (AP-16 e AP-19 no projeto 2, AP-16 nos projetos 1 e 3) atingem login, cadastro de senha ou pagamento.
 
 Situação dos findings após a Fase 3:
 
@@ -344,13 +354,13 @@ Situação dos findings após a Fase 3:
 |---|:-:|:-:|:-:|:-:|---|
 | `code-smells-project` | 6/6 | 7/7 | 3/4 | 2/2 | AP-19 (MEDIUM): CORS `*` por padrão (configurável), sem paginação (BC-5 opcional, recusado), `/health` ainda conta as tabelas |
 | `ecommerce-api-legacy` | 6/6 | 7/7 | 2/2 | 2/2 | nenhuma |
-| `task-manager-api` | 4/4 | 4/4 | 4/4 | 3/3 | nenhuma |
+| `task-manager-api` | 4/4 | 5/5 | 4/5 | 2/2 | AP-19 (MEDIUM): CORS `*` por padrão (configurável via `CORS_ORIGINS`), sem rate limit no `/login` nem paginação em `GET /tasks` |
 
 Os dois erros apontados na correção da primeira execução estão fechados:
 - **AP-05 no projeto 1:** o `/login` emite token assinado; as 11 rotas sensíveis exigem credencial (admin, dono-ou-admin ou autenticado, conforme a matriz da T-16), e `POST /admin/query`, que executava SQL livre, foi **removida** (404).
 - **AP-16 no projeto 3:** senha com menos de 8 caracteres responde 400 no cadastro e na troca de senha.
 
-Breaking changes aplicados: projeto 1 BC-1 a BC-4 (BC-5 recusado); projeto 2 BC-1 a BC-4; projeto 3 BC-1 a BC-5.
+Breaking changes aplicados: projeto 1 BC-1 a BC-4 (BC-5 recusado); projeto 2 BC-1 a BC-4; projeto 3 BC-1 a BC-7.
 
 ### Estrutura antes e depois
 
@@ -394,14 +404,15 @@ app.py, database.py, seed.py            src/
 models/      (task, user, category)     ├── app.py, seed.py
 routes/      (task 299, user 211,       ├── config/settings.py
               report 223 linhas)        ├── infra/database.py
-services/    (notification: nunca       ├── models/        # entidades + *_repository + constants + errors
+services/    (notification: nunca       ├── models/        # entidades (com as regras e constantes) + *_repository + errors
               importado)                ├── services/      # task, user, category, report, auth
-utils/helpers.py (quase nada usado)     ├── routes/        # task, user, category, report, health
-                                        │                  # (finas: 17-62 linhas) + serializers + params
-                                        └── middlewares/   # auth (token assinado), rate_limit, error_handler
+utils/helpers.py (quase nada usado)     ├── routes/        # task, user, category, report, system
+                                        │                  # (finas: 19-57 linhas) + serializers
+                                        ├── middlewares/   # auth (token assinado + guards), error_handler
+                                        └── utils/helpers.py  # format_date, calculate_percentage, validate_email, utcnow
 ```
 
-As rotas de categoria saíram do blueprint de relatórios. `NotificationService` e `utils/helpers.py` (nunca usados) foram removidos, assim como `marshmallow` e `requests` do `requirements.txt`, e `is_overdue`/`validate_*`/`is_admin` passaram a ser a única implementação da regra.
+As rotas de categoria saíram do blueprint de relatórios. `NotificationService` e os helpers sem uso legítimo (`sanitize_string`, `generate_id`, `log_action`, `parse_date`, `is_valid_color`, `process_task_data`) foram removidos, assim como `marshmallow` e `requests` do `requirements.txt`. `is_overdue`, `validate_*`, `is_admin`, as constantes (agora nos models) e os helpers `format_date`, `calculate_percentage` e `validate_email` passaram a ser a única implementação da regra, cada um com consumidor comprovado pelo `dead-items.sh`.
 
 ### Checklist de validação
 
@@ -413,12 +424,12 @@ Legenda: `[x]` verificado · `[!]` verificado com ressalva.
 | Linguagem detectada corretamente | [x] | [x] | [x] |
 | Framework detectado corretamente | [x] | [x] | [x] |
 | Domínio da aplicação descrito corretamente | [x] e-commerce | [x] LMS de cursos pagos | [x] gerenciador de tarefas |
-| Número de arquivos analisados condiz com a realidade | [x] 4 | [x] 3 | [x] 15 |
+| Número de arquivos analisados condiz com a realidade | [x] 4 | [x] 3 | [x] 14 |
 | **Fase 2 — Auditoria** | | | |
 | Relatório segue o template definido nos arquivos de referência | [x] | [x] | [x] |
 | Cada finding tem arquivo e linhas exatos | [x] | [x] | [x] |
 | Findings ordenados por severidade (CRITICAL → LOW) | [x] | [x] | [x] |
-| Mínimo de 5 findings identificados | [x] 19 | [x] 17 | [x] 15 |
+| Mínimo de 5 findings identificados | [x] 19 | [x] 17 | [x] 16 |
 | Detecção de APIs deprecated incluída (se aplicável) | [x] nenhuma API de runtime; concatenação → f-string | [x] | [x] |
 | Skill pausa e pede confirmação antes da Fase 3 | [x] | [x] | [x] |
 | **Fase 3 — Refatoração** | | | |
@@ -430,10 +441,11 @@ Legenda: `[x]` verificado · `[!]` verificado com ressalva.
 | Error handling centralizado | [x] | [x] | [x] |
 | Entry point claro | [x] `python src/app.py` | [x] `npm start` → `src/app.js` | [x] `python src/app.py` |
 | Aplicação inicia sem erros | [x] | [x] | [x] |
-| Endpoints originais respondem corretamente | [x] 27/28 com token de admin + 1 intencional (rota de SQL livre removida) | [x] 7/7 com token de admin | [x] 34/34 com token de admin |
-| Rotas sensíveis exigem credencial (sem token) | [x] 17 → 401, 1 → 404 | [x] 2 → 401 | [x] 26 → 401 |
+| Endpoints originais respondem corretamente | [x] 27/28 com token de admin + 1 intencional (rota de SQL livre removida) | [x] 7/7 com token de admin | [x] 25/25 com token de admin |
+| Rotas sensíveis exigem credencial (sem token) | [x] 17 → 401, 1 → 404 | [x] 2 → 401 | [x] 21 → 401 |
+| Itens mortos do AP-14 ligados ou removidos (`dead-items.sh`) | — | — | [x] 24/24 |
 
-Checagens finais do `06-validacao.md`, rodadas nos 3 `src/`: nenhum segredo literal, nenhuma query concatenada, nenhum `except:`/`catch {}` vazio, nenhuma rota/controller acessando o banco e nenhum model usando objetos HTTP. O único resultado do grep de API deprecated é uma docstring em `task-manager-api/src/models/clock.py:5` que menciona `datetime.utcnow()`. O grep de SQL montado com f-string marca `code-smells-project/src/models/produto_repository.py:19`, mas a f-string só monta a lista de placeholders `?` (`IN (?, ?, ...)`): os valores vão como parâmetros.
+Checagens finais do `06-validacao.md`, rodadas nos 3 `src/`: nenhum segredo literal, nenhuma query concatenada, nenhum `except:`/`catch {}` vazio, nenhuma rota/controller acessando o banco e nenhum model usando objetos HTTP. O único resultado do grep de API deprecated é uma docstring em `task-manager-api/src/utils/helpers.py:26` que menciona `datetime.utcnow()`. O grep de SQL montado com f-string marca `code-smells-project/src/models/produto_repository.py:19`, mas a f-string só monta a lista de placeholders `?` (`IN (?, ?, ...)`): os valores vão como parâmetros.
 
 ### Logs das aplicações após a refatoração
 
@@ -480,24 +492,25 @@ rotas: 7 | iguais: 5 | divergentes: 2
 
 Verificado em execução: aluno no relatório financeiro → 403; aluno apagando outro usuário → 403; token adulterado → 401; conta nova sem `pwd` ou com `pwd` curto → 400; `card` numérico → 400 com o processo vivo.
 
-**task-manager-api** — `python src/seed.py && python src/app.py`
+**task-manager-api** — `python src/seed.py && python src/app.py` (terceira execução, 2026-12-14: saída do `compare.sh` sobre o smoke da última onda gravado pela skill)
 
 ```
- * Serving Flask app 'app'
- * Debug mode: off
-
 # com token de admin
-rotas: 34 | iguais: 34 | divergentes: 0
+rotas: 25 | iguais: 25 | divergentes: 0
 
 # sem credencial
 DIFF 003-GET-tasks: 200 -> 401                 # BC-1
-DIFF 009-GET-users: 200 -> 401
-DIFF 013-GET-reports-summary: 200 -> 401
-...                                            # 26 divergências, todas rotas do BC-1
-rotas: 34 | iguais: 8 | divergentes: 26
+DIFF 004-GET-tasks-1: 200 -> 401
+DIFF 005-GET-tasks-999: 404 -> 401
+...                                            # 21 divergências, todas rotas do BC-1/BC-2
+rotas: 25 | iguais: 4 | divergentes: 21        # iguais: /, /health e os dois /login
+
+# itens mortos do AP-14
+bash .claude/skills/refactor-arch/scripts/dead-items.sh
+itens: 24 | ok: 24 | falhas: 0
 ```
 
-Verificado em execução: senha de 4 ou 7 caracteres → 400 no cadastro e na troca de senha (8 → 201); `fake-jwt-token-1` → 401; cadastro anônimo com `role=admin` → 403; usuário se promovendo → 403; usuário editando ou apagando task de outro → 403 (própria → 200; admin → 200).
+Verificado em execução (38 casos manuais registrados no relatório): usuário comum em recurso alheio → 403 em PUT e DELETE de `/tasks` e `/users` e em GET de `/users/<id>`, `/users/<id>/tasks` e `/reports/user/<id>`; rotas de admin → 403; autopromoção de `role`/`active` → 403; token adulterado ou `fake-jwt-token-1` → 401; senha curta, `name` vazio e tipo inválido → 400; login com hash MD5 legado → 200, com o hash re-gravado em scrypt.
 
 Os 3 projetos sobem a partir de outro diretório, o que confirma que `.env` e banco são resolvidos a partir da raiz do projeto.
 
@@ -508,9 +521,9 @@ Os 3 projetos sobem a partir de outro diretório, o que confirma que `.env` e ba
 **Mesmo catálogo, achados diferentes.** O catálogo é o mesmo nas 3 cópias, mas o resultado mudou conforme o código:
 - **Flask + `sqlite3` cru:** SQL injection (AP-02) foi o finding central, com 22 queries concatenadas.
 - **Express + callbacks:** nenhuma SQL injection, e o relatório registra explicitamente o falso positivo do template literal em `AppManager.js:57`. Em compensação apareceram callback hell (AP-13) e o crash do processo por `card` numérico, promovido a CRITICAL por estar no caminho de pagamento.
-- **Flask + SQLAlchemy:** o foco passou para camada fantasma (AP-14) e camada pulada (AP-10), com números objetivos (75 acessos ao banco direto nas rotas, `services/` nunca importado). O `like(f'%{q}%')` foi rebaixado a LOW porque o ORM parametriza.
+- **Flask + SQLAlchemy:** o foco passou para camada fantasma (AP-14) e camada pulada (AP-10), com números objetivos (77 chamadas ORM direto nas rotas, `services/` nunca importado). O `like(f'%{q}%')` foi rebaixado a LOW porque o ORM parametriza.
 
-**Receita por nível de organização.** Os projetos 1 e 2 (monolito flat) receberam a mesma sequência de ondas, apesar de serem de linguagens diferentes. O projeto 3 (camadas nominais) teve um plano diferente: decidir, para cada módulo morto, se seria ativado ou removido, em vez de criar camadas do zero.
+**Receita por nível de organização.** Os projetos 1 e 2 (monolito flat) receberam a mesma sequência de ondas, apesar de serem de linguagens diferentes. O projeto 3 (camadas nominais) teve um plano diferente: decidir, para cada item morto, se seria ativado (e por quem) ou removido, em vez de criar camadas do zero, com a decisão provada pelo `dead-items.sh`.
 
 **Particularidades por stack.**
 - No Express, a transação do checkout exigiu converter o driver de callback para promises (`infra/db.js`) antes de mover a regra de negócio. Foi a maior reescrita entre os três projetos.
@@ -684,4 +697,12 @@ grep -rEn  "cursor\.execute|\.query\.|db\.session|db\.(run|all|get)\(" src \
      --include='*rout*' --include='*view*' --include='*ontroller*'               # rota acessando banco
 ```
 
-No projeto 3, o grep de API deprecated encontra uma ocorrência em `src/models/clock.py:5`, que é só uma docstring citando `datetime.utcnow()`.
+No projeto 3, o grep de API deprecated encontra uma ocorrência em `src/utils/helpers.py:26`, que é só uma docstring citando `datetime.utcnow()`.
+
+**4. Itens mortos (projeto 3).** Depende do `.refactor-arch/itens-mortos.tsv` gravado pela skill no plano da Fase 3:
+
+```bash
+cd task-manager-api
+bash .claude/skills/refactor-arch/scripts/dead-items.sh
+# itens: 24 | ok: 24 | falhas: 0
+```

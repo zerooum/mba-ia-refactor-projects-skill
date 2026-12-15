@@ -160,7 +160,7 @@ Leia `references/04-guidelines-mvc.md` e `references/05-playbook-refatoracao.md`
 
 Escreva `.refactor-arch/plano-refatoracao.md` mapeando, em tabela: `finding (AP-xx) → transformação (T-xx) → arquivos afetados → onda`.
 
-Se houver finding AP-14, escreva também `.refactor-arch/itens-mortos.tsv`: uma linha por símbolo listado, com destino `ativar` (arquivo dono + regex do corpo da regra) ou `remover` — formato em `06-validacao.md` → Itens mortos. Cada item `ativar` vira uma linha do plano com os consumidores que passam a chamá-lo.
+Se houver finding AP-14, escreva também `.refactor-arch/itens-mortos.tsv`: uma linha por símbolo listado, com destino `ativar` (arquivo dono + regex do corpo da regra) ou `remover`; dependência do manifesto usa `dep-usar` ou `dep-remover` — formato em `06-validacao.md` → Itens mortos. Cada item `ativar` vira uma linha do plano com os consumidores que passam a chamá-lo.
 
 A estrutura alvo depende do nível de organização detectado na Fase 1 — `04-guidelines-mvc.md` traz a receita para cada nível. Monolito flat e projeto com camadas nominais **não recebem o mesmo tratamento**.
 

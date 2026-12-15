@@ -208,7 +208,13 @@ rg -n "^def |^class |^function |^export function" services/ utils/
 
 Inclui: método de model (`validate_status`, `is_overdue`) definido e nunca chamado, com a lógica copiada inline nas rotas; constantes definidas em `helpers.py` e reescritas como literais nas rotas; biblioteca de validação declarada no manifesto e nunca importada.
 **Por que importa:** dá a ilusão de arquitetura em camadas. Duas cópias da regra divergem na primeira manutenção.
-→ **T-04** (ativar) ou remoção (documentar qual dos dois)
+→ **T-04** (ativar) ou remoção — **decidido item a item**, nunca para o finding inteiro.
+
+**Destino por item (obrigatório na Recommendation):** cada símbolo listado em Occurrences recebe exatamente um destino:
+- `ativar → <consumidor(es)>` — diz quais arquivos passam a chamar o item e quais cópias da regra (`arquivo:linha`, o mesmo levantamento das Occurrences) somem. Exemplo: `User.is_admin` → chamado pelo guard de rota e pelo service de usuário; as cópias `user['role'] == 'admin'` em `routes/user_routes.py:<linha>` e `routes/task_routes.py:<linha>` são substituídas pela chamada.
+- `remover` — o símbolo some do código (e do manifesto, se for dependência).
+
+"Ativar o que é regra do domínio" sem nomear consumidor não é recomendação. Antes de escolher `ativar`, levante as cópias da regra pelo **corpo**, não pelo nome: a cópia costuma ter outro nome ou nenhum (`actor.get('role') == ADMIN_ROLE` inline é cópia de `is_admin`).
 
 ---
 

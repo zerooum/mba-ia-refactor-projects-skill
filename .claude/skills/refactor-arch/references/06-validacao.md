@@ -181,10 +181,13 @@ Na Fase 3.1 (plano), escreva `.refactor-arch/itens-mortos.tsv` com **uma linha p
 is_admin	ativar	models/user.py	(==|!=)[[:space:]]*ADMIN_ROLE
 is_overdue	ativar	models/task.py	-
 NotificationService	remover	-	-
+marshmallow	dep-remover	requirements.txt	-
+python-dotenv	dep-usar	requirements.txt	dotenv
 ```
 
-- `ARQUIVO_DONO` é relativo a `src/`; `-` para `remover`.
-- `PADRAO_DA_REGRA` é uma regex ERE do **corpo** da regra, para pegar cópias com outro nome ou inline. Preencha sempre que a regra couber numa expressão (comparação de papel, conjunto de status, cálculo de atraso). `-` só para itens sem corpo reconhecível (classe, dependência).
+- **Símbolo de código** (`ativar` / `remover`): `ARQUIVO_DONO` é relativo a `src/`; `-` para `remover`. `PADRAO_DA_REGRA` é uma regex ERE do **corpo** da regra, para pegar cópias com outro nome ou inline. Preencha sempre que a regra couber numa expressão (comparação de papel, conjunto de status, cálculo de atraso). `-` só para itens sem corpo reconhecível (classe).
+- **Dependência do manifesto** (`dep-remover` / `dep-usar`): `SIMBOLO` é o nome do pacote, `ARQUIVO_DONO` é o manifesto (relativo à raiz do projeto) e a 4ª coluna é o nome do módulo importado quando difere do pacote (`python-dotenv` → `dotenv`). Nunca use `remover`/`ativar` para dependência: o nome do pacote aparece em texto de dado (seed, mensagem) e o grep da palavra dá falso FAIL. `dep-*` olha só o manifesto e as linhas de `import`/`require`.
+- Comentários não contam: nem como uso de item `ativar`, nem como resto de item `remover`.
 
 ```bash
 bash .claude/skills/refactor-arch/scripts/dead-items.sh   # padrão: .refactor-arch/itens-mortos.tsv src
@@ -194,7 +197,11 @@ Por item, o script reprova (`FAIL`, exit 1) quando:
 - `remover` e o símbolo ainda aparece em `src/`;
 - `ativar` e o símbolo é **redefinido** em outro arquivo (função homônima = regra reescrita);
 - `ativar` e não há **nenhum uso fora do arquivo dono** (ativado sem consumidor);
-- `ativar` e `PADRAO_DA_REGRA` casa fora do arquivo dono (cópia inline ou helper paralelo).
+- `ativar` e `PADRAO_DA_REGRA` casa fora do arquivo dono (cópia inline ou helper paralelo);
+- `dep-remover` e o pacote segue no manifesto ou o módulo ainda é importado;
+- `dep-usar` e o pacote não está no manifesto ou o módulo não é importado.
+
+Toda linha do finding AP-14 entra no TSV, inclusive dependências: item verificado "à mão" fora do script não conta como verificado.
 
 Qualquer `FAIL` deixa o AP-14 **não resolvido**. Não ajuste o TSV para o script passar (trocar `ativar` por `remover` sem apagar o código, afrouxar o padrão): o TSV espelha a Recommendation do relatório; se o destino mudou, a mudança vai para "Decisões" com o motivo.
 

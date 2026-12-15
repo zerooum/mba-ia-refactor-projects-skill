@@ -9,21 +9,31 @@
 #   SIMBOLO<TAB>DESTINO<TAB>ARQUIVO_DONO<TAB>PADRAO_DA_REGRA
 #
 #   SIMBOLO        nome exato (funcao, metodo, classe, constante). Ex.: is_admin
-#   DESTINO        ativar | remover
-#   ARQUIVO_DONO   arquivo (relativo ao diretorio-fonte) onde o item vive; "-" se remover
-#   PADRAO_DA_REGRA regex ERE do corpo da regra, para achar copias reescritas
+#   DESTINO        ativar | remover            (simbolo de codigo)
+#                  dep-usar | dep-remover      (dependencia do manifesto)
+#   ARQUIVO_DONO   simbolo: arquivo (relativo ao diretorio-fonte) onde o item vive; "-" se remover
+#                  dependencia: manifesto, relativo a raiz do projeto. Ex.: requirements.txt
+#   PADRAO_DA_REGRA simbolo: regex ERE do corpo da regra, para achar copias reescritas
 #                  com outro nome. Ex.: ==[[:space:]]*ADMIN_ROLE    ("-" se nao se aplica)
+#                  dependencia: nome do modulo importado, quando difere do pacote
+#                  (python-dotenv -> dotenv); "-" = mesmo nome do pacote
+#
+# Dependencia e um pacote, nao um simbolo: o nome dela pode aparecer em texto de dado
+# (seed, mensagem) sem ser uso. Por isso dep-* olha so o manifesto e as linhas de import.
 #
 # Linhas vazias e linhas comecando com # sao ignoradas.
 #
 # Criterios, por item:
-#   remover  -> SIMBOLO nao aparece em lugar nenhum do diretorio-fonte.
+#   remover  -> SIMBOLO nao aparece no diretorio-fonte fora de comentario.
 #   ativar   -> 1. SIMBOLO e definido em ARQUIVO_DONO e em nenhum outro arquivo
 #                  (outra funcao com o mesmo nome = regra reescrita);
 #               2. existe pelo menos 1 uso fora da linha de definicao, em arquivo
-#                  diferente de ARQUIVO_DONO (item ligado a quem deveria usa-lo);
+#                  diferente de ARQUIVO_DONO e fora de comentario (item ligado a
+#                  quem deveria usa-lo);
 #               3. PADRAO_DA_REGRA casa somente em ARQUIVO_DONO (nenhuma copia inline
 #                  ou helper paralelo sobreviveu).
+#   dep-remover -> pacote ausente do manifesto e modulo sem nenhum import no fonte.
+#   dep-usar    -> pacote presente no manifesto e modulo importado pelo menos 1 vez.
 #
 # Imprime FAIL/OK por item e sai com 1 se algum item falhar.
 
@@ -51,6 +61,16 @@ def_regex() {
   printf '%s' "(^|[^[:alnum:]_.])(def|function|class|const|let|var)[[:space:]]+${s}\\b|${P}[[:space:]]*(async[[:space:]]+)?(static[[:space:]]+)?${s}[[:space:]]*\\([^)]*\\)[[:space:]]*\\{|${P}[[:space:]]*${s}[[:space:]]*(:[^=]*)?=[^=]|${P}[[:space:]]*(exports\\.)?${s}[[:space:]]*:[[:space:]]*(async[[:space:]]+)?(function|\\()"
 }
 
+# linha de comentario na saida "arquivo:linha:conteudo"
+COMMENT_RE='^[^:]+:[0-9]+:[[:space:]]*(#|//|/\*|\*)'
+
+# linha de import do modulo M (python e js/ts) na saida do grep -rn
+import_regex() {
+  local m P='^[^:]+:[0-9]+:'
+  m=$(printf '%s' "$1" | sed 's/[.]/\\./g')
+  printf '%s' "${P}[[:space:]]*(import|from)[[:space:]]+${m}([.[:space:]]|$)|require\\([[:space:]]*['\"]${m}(['\"/])|from[[:space:]]+['\"]${m}(['\"/])|${P}[[:space:]]*import[[:space:]]+['\"]${m}['\"]"
+}
+
 fail=0
 total=0
 
@@ -63,13 +83,33 @@ while IFS=$'\t' read -r sym dest owner pattern || [ -n "${sym:-}" ]; do
   word="(^|[^[:alnum:]_])${sym}([^[:alnum:]_]|$)"
   hits=$(grep "${GREP_OPTS[@]}" "$word" "$SRC" || true)
   defs=$(printf '%s\n' "$hits" | grep -E "$(def_regex "$sym")" || true)
-  uses=$(printf '%s\n' "$hits" | grep -vE "$(def_regex "$sym")" | grep -v '^$' || true)
+  uses=$(printf '%s\n' "$hits" | grep -vE "$(def_regex "$sym")" | grep -vE "$COMMENT_RE" | grep -v '^$' || true)
+  code_hits=$(printf '%s\n' "$hits" | grep -vE "$COMMENT_RE" | grep -v '^$' || true)
 
   case "$dest" in
     remover)
-      if [ -n "$hits" ]; then
+      if [ -n "$code_hits" ]; then
         problems+=("marcado remover, mas ainda aparece:")
-        problems+=("$hits")
+        problems+=("$code_hits")
+      fi
+      ;;
+    dep-remover|dep-usar)
+      module="$pattern"; [ "$module" = "-" ] && module="$sym"
+      imports=$(grep "${GREP_OPTS[@]}" -e "(^|[^[:alnum:]_])${module}([^[:alnum:]_]|$)" "$SRC" \
+                | grep -E "$(import_regex "$module")" || true)
+      listed=""
+      if [ "$owner" = "-" ] || [ ! -f "$owner" ]; then
+        problems+=("manifesto invalido: $owner (caminho relativo a raiz do projeto)")
+      else
+        listed=$(grep -nEi "(^|[^[:alnum:]_.@/-])${sym}([^[:alnum:]_.-]|$)" "$owner" || true)
+      fi
+      if [ "$dest" = "dep-remover" ]; then
+        [ -n "$listed" ] && problems+=("marcado dep-remover, mas segue em $owner:" "$listed")
+        [ -n "$imports" ] && problems+=("marcado dep-remover, mas '$module' ainda e importado:" "$imports")
+      else
+        [ -f "$owner" ] && [ -z "$listed" ] && problems+=("marcado dep-usar, mas ausente de $owner")
+        [ -z "$imports" ] && problems+=("marcado dep-usar, mas '$module' nao e importado em $SRC")
+        external_uses="$imports"
       fi
       ;;
     ativar)
@@ -100,12 +140,12 @@ while IFS=$'\t' read -r sym dest owner pattern || [ -n "${sym:-}" ]; do
       fi
       ;;
     *)
-      problems+=("DESTINO invalido: '$dest' (use ativar|remover)")
+      problems+=("DESTINO invalido: '$dest' (use ativar|remover|dep-usar|dep-remover)")
       ;;
   esac
 
   if [ "${#problems[@]}" -eq 0 ]; then
-    if [ "$dest" = "ativar" ]; then
+    if [ "$dest" = "ativar" ] || [ "$dest" = "dep-usar" ]; then
       n=$(printf '%s\n' "$external_uses" | grep -c . || true)
       echo "OK   $sym ($dest) — $n uso(s) fora de $owner"
     else
