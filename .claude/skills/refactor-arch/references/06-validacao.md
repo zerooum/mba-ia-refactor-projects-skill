@@ -39,6 +39,22 @@ done
 
 Se estourar o timeout, **leia `.refactor-arch/boot.log`**. `Address already in use` significa instância anterior viva — mate pelo pid antes de tentar de novo.
 
+### Snapshot do banco legado (só Fase 1)
+
+Na Fase 1, logo depois que a app original subiu e **antes** do smoke (o smoke pode apagar/resetar dados), guarde o
+banco como a app legada o deixou:
+
+```bash
+mkdir -p .refactor-arch/db-legado
+cp <arquivo do banco> .refactor-arch/db-legado/          # SQLite: loja.db, database.sqlite...
+# banco servidor: pg_dump / mysqldump para o mesmo diretório
+```
+
+Esse arquivo é o "banco de produção" da validação: é nele que se prova que a Fase 3 não tranca usuários
+existentes nem deixa dado legado no formato antigo (§ 5 → Dado legado). O smoke sozinho não prova isso, porque o
+banco dele é recriado pelo seed **novo**. Se não der para tirar o snapshot, registre o motivo — todo item de
+validação que dependia dele vira `[!]`.
+
 ### Derrubar
 
 ```bash
@@ -123,6 +139,8 @@ Sem exceção, ao fim de cada onda da Fase 3:
 3. Rode o smoke em diretório próprio (`.refactor-arch/onda-<n>`)
 4. `scripts/compare.sh` contra o baseline
 
+Na onda que muda formato de dado persistido (T-10, índice `UNIQUE`, coluna nova), rode também os checks de dado legado de `recomendacoes.tsv` (§ 5 → Dado legado): o smoke dessa onda passa mesmo com a migração faltando.
+
 Da onda que aplica a T-16 em diante, os passos 3–4 viram as duas passadas de "Smoke autenticado" (anônimo + `SMOKE_HEADER` de admin).
 
 Vermelho → **reverta a onda** (`git checkout -- <arquivos>` ou `git stash`), repense, refaça. Não siga para a onda seguinte com o smoke quebrado: a partir daí você não sabe mais qual mudança causou o quê.
@@ -170,6 +188,89 @@ rg -n "require_(auth|role|owner)|requireAuth|requireRole" src
 
 Cruze também o relatório com o código: **cada ocorrência** de cada finding CRITICAL/HIGH foi tratada? Finding com parte das ocorrências corrigida é **não resolvido**.
 
+### Recommendation parte a parte (CRITICAL/HIGH)
+
+Corrigir as ocorrências não basta: a Recommendation de um finding costuma ter várias ações, e a que fica de fora é
+justamente a que o smoke não exercita. Exemplo real: AP-04 recomendava *hash no cadastro e no seed*, *verificação
+no login* e *migração no boot que re-hasheia linhas legadas*. As duas primeiras foram feitas, a terceira não, e o
+relatório declarou 6/6 CRITICAL resolvidos — em um banco já existente, as senhas continuaram em texto puro e todo
+usuário antigo perdeu o login.
+
+Na Fase 3.1 (plano), escreva `.refactor-arch/recomendacoes.tsv` com **uma linha por ação** da Recommendation de cada
+finding CRITICAL/HIGH. Quebre a Recommendation em toda frase que pede algo diferente ("A no cadastro, B no login;
+C no boot" = 3 linhas). Cada linha leva o comando que prova a ação:
+
+```
+# SEVERIDADE<TAB>FINDING<TAB>PARTE<TAB>VERIFICACAO
+CRITICAL	AP-04	hash no cadastro e no seed	grep -qE "hash_senha\(" src/controllers/usuario_controller.py src/infra/schema.py
+CRITICAL	AP-04	check_password_hash no login	grep -q "check_password_hash" src/models/usuario.py
+CRITICAL	AP-04	migração no boot re-hasheia senhas legadas	bash .refactor-arch/checks/ap04-migracao.sh
+CRITICAL	AP-04	contrato HTTP inalterado	bash .claude/skills/refactor-arch/scripts/compare.sh .refactor-arch/baseline .refactor-arch/depois
+CRITICAL	AP-05	/admin/query removido	! grep -rq "admin/query" src
+```
+
+- `VERIFICACAO` roda a partir da raiz do projeto; exit 0 = ação cumprida. `-` ou vazio = **sem prova = FAIL**.
+- Ação sobre **código** (função usada, rota removida, query parametrizada): `grep`/`rg` basta.
+- Ação sobre **comportamento ou dado** (migração, transação, rollback, login, concorrência): o comando **executa** —
+  script em `.refactor-arch/checks/`. Grep do nome da função não prova que a migração roda, nem que roda no banco certo.
+- O TSV espelha a Recommendation do relatório. Não omita ação, não junte duas numa linha só para uma prova cobrir a
+  outra, não afrouxe o comando para passar. Se a ação mudou, a mudança vai para "Decisões" com o motivo.
+
+```bash
+bash .claude/skills/refactor-arch/scripts/recommendations.sh   # padrão: .refactor-arch/recomendacoes.tsv
+```
+
+O script roda cada linha, imprime `OK`/`FAIL` por ação, `RESOLVIDO`/`NAO RESOLVIDO` por finding e o placar
+`CRITICAL: x/y | HIGH: x/y`. **Esse placar é o "Findings Resolved" do relatório final** para CRITICAL e HIGH — não
+conte à mão. Um único `FAIL` deixa o finding não resolvido.
+
+### Dado legado
+
+Toda Recommendation que muda o **formato de um dado persistido** — hash de senha (T-10), coluna nova `NOT NULL`,
+índice `UNIQUE`, valor normalizado, enum renomeado — tem uma ação "migrar as linhas existentes", explícita ou não.
+A prova roda sobre uma **cópia** do snapshot da Fase 1 (§ 1), nunca sobre o original e nunca sobre banco recém-criado:
+
+```bash
+#!/usr/bin/env bash
+# .refactor-arch/checks/ap04-migracao.sh — AP-04: banco legado continua logando, sem senha fora do formato
+# de hash, e o segundo boot não altera nenhuma linha.
+set -euo pipefail
+PY="${PY:-python}"
+LEGADO="${LEGADO:-.refactor-arch/db-legado/loja.db}"
+PORT=5099
+TMP="$(mktemp -d)"; cp "$LEGADO" "$TMP/loja.db"
+export DB_PATH="$TMP/loja.db" PORT
+PID=
+trap '[ -n "$PID" ] && kill $PID 2>/dev/null; rm -rf "$TMP"' EXIT
+
+subir() {
+  "$PY" src/app.py > "$TMP/boot.log" 2>&1 & PID=$!
+  for _ in $(seq 1 40); do curl -sf -o /dev/null "http://localhost:$PORT/" && return 0; sleep 0.25; done
+  cat "$TMP/boot.log"; return 1
+}
+senhas() { "$PY" -I -c 'import sqlite3,sys; print(sorted(sqlite3.connect(sys.argv[1]).execute("SELECT id, senha FROM usuarios")))' "$DB_PATH"; }
+
+subir
+# 1. credencial que existia antes da refatoração ainda autentica (mesmo status do baseline)
+status=$(curl -s -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' \
+  -d '{"email":"joao@email.com","senha":"123456"}' "http://localhost:$PORT/login")
+[ "$status" = 200 ] || { echo "login legado -> $status (esperado 200)"; exit 1; }
+
+# 2. nenhuma linha fora do formato de hash da biblioteca
+nao_hash=$("$PY" -I -c 'import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute(
+  "SELECT COUNT(*) FROM usuarios WHERE senha NOT LIKE ? AND senha NOT LIKE ?", ("scrypt:%", "pbkdf2:%")).fetchone()[0])' "$DB_PATH")
+[ "$nao_hash" = 0 ] || { echo "$nao_hash senha(s) fora do formato de hash"; exit 1; }
+
+# 3. idempotente: segundo boot não re-hasheia hash
+antes="$(senhas)"; kill $PID; wait $PID 2>/dev/null || true; PID=
+subir
+[ "$(senhas)" = "$antes" ] || { echo "segundo boot alterou senhas (hash de hash)"; exit 1; }
+```
+
+Adapte nomes (variável do caminho do banco, tabela, coluna, credencial do seed legado, prefixos do formato:
+`$2b$` para bcrypt, `$argon2` para argon2). A credencial vem do seed **original** — é ela que um usuário real teria.
+Sem a migração, o passo 1 responde 401 e o passo 2 conta as linhas em texto puro: o finding fica não resolvido.
+
 ### Itens mortos (AP-14)
 
 Cruzar "no olho" não basta para AP-14: o item morto continua no arquivo, a regra é reescrita em outra camada, e a leitura do relatório conclui que foi "ativado". Prove com o script.
@@ -205,7 +306,7 @@ Toda linha do finding AP-14 entra no TSV, inclusive dependências: item verifica
 
 Qualquer `FAIL` deixa o AP-14 **não resolvido**. Não ajuste o TSV para o script passar (trocar `ativar` por `remover` sem apagar o código, afrouxar o padrão): o TSV espelha a Recommendation do relatório; se o destino mudou, a mudança vai para "Decisões" com o motivo.
 
-Todos vazios + `dead-items.sh` OK + smoke verde = Fase 3 aprovada.
+Todos vazios + `dead-items.sh` OK + `recommendations.sh` OK + smoke verde = Fase 3 aprovada.
 
 ---
 
@@ -213,6 +314,8 @@ Todos vazios + `dead-items.sh` OK + smoke verde = Fase 3 aprovada.
 
 Marque `[x]` **apenas** o que você verificou rodando o comando. Item não verificado é `[!]` com o motivo ao lado.
 
-Finding CRITICAL/HIGH com ocorrência pendente — inclusive por BC obrigatório recusado no GATE — marca `Zero CRITICAL/HIGH findings remaining` como `[!]`. Ele não aparece como "residual" nem como "parcial": aparece como falha, com o AP-xx e o que ficou aberto.
+O placar de CRITICAL/HIGH em "Findings Resolved" é o que `recommendations.sh` imprimiu, não uma contagem feita à mão.
+
+Finding CRITICAL/HIGH com ocorrência ou ação da Recommendation pendente — inclusive por BC obrigatório recusado no GATE — marca `Zero CRITICAL/HIGH findings remaining` como `[!]`. Ele não aparece como "residual" nem como "parcial": aparece como falha, com o AP-xx e o que ficou aberto.
 
 Quando algo falhar, diga o que falhou, o comando que provou a falha e a saída dele. Sucesso parcial relatado como sucesso é pior que falha relatada.

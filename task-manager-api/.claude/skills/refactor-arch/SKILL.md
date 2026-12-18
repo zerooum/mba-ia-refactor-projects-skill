@@ -32,7 +32,7 @@ Valem nas 3 fases. Se um raciocínio seu levar a violar uma delas, o raciocínio
 | **Nenhuma escrita antes do GATE** | Até o usuário aceitar o relatório da Fase 2, você só lê. As únicas escritas permitidas são `.refactor-arch/` e `reports/`. |
 | **Finding sem `arquivo:linha` não existe** | Todo achado exige que você tenha aberto o arquivo e conferido a linha. Nunca cite linha vinda de memória ou de estimativa. |
 | **O contrato HTTP não muda** | Mesmo path, mesmo método, mesmo status code, mesmas chaves no JSON de resposta. Se uma correção exigir quebrar isso, ela vira item "Breaking changes propostos" no relatório e só acontece com aval explícito. **Essa regra protege o cliente, não o defeito:** quando a correção de um finding CRITICAL ou HIGH exige quebrar o contrato, o BC é `[obrigatório]` e faz parte da Fase 3. Preservar contrato nunca é motivo para deixar CRITICAL/HIGH aberto. |
-| **CRITICAL/HIGH não vira residual** | Um finding CRITICAL ou HIGH só conta como resolvido quando **todas** as ocorrências listadas nele foram corrigidas. Corrigir parte (ex.: guard só em `/admin/*` quando o finding lista 11 rotas) é finding **não resolvido**. "Residual" / "parcial" só existe para MEDIUM e LOW. |
+| **CRITICAL/HIGH não vira residual** | Um finding CRITICAL ou HIGH só conta como resolvido quando **todas** as ocorrências listadas nele foram corrigidas **e cada ação da Recommendation tem prova** (`recommendations.sh` OK). Corrigir parte (ex.: guard só em `/admin/*` quando o finding lista 11 rotas) é finding **não resolvido**. "Residual" / "parcial" só existe para MEDIUM e LOW. |
 | **Refatorar é mover, não reescrever** | A regra de negócio existente é transportada para a camada certa. Você não inventa comportamento novo nem "melhora" a regra de negócio de passagem. |
 | **Segredo nunca migra de lugar em texto puro** | Vai para variável de ambiente. `.env.example` recebe placeholder (`CHANGE_ME`), nunca o valor real. `.env` entra no `.gitignore`. |
 | **Onda que quebra o smoke é revertida** | Não se acumula quebra "para arrumar no final". Reverte, corrige a abordagem, repete. |
@@ -58,6 +58,9 @@ Valem nas 3 fases. Se um raciocínio seu levar a violar uma delas, o raciocínio
 | "Adicionar `token` na resposta do `/login` quebra o cliente" | Chave nova no JSON é aditiva: nenhum cliente existente quebra. Não é breaking change. |
 | "O método do model recebe a entidade, mas aqui só tenho o dict do token; escrevo um helper aqui mesmo" | Helper paralelo é a cópia que o AP-14 manda eliminar. Exponha a forma pura da regra no model (`staticmethod`/função do módulo), faça o método delegar e chame-a (T-04 → Item morto). |
 | "A regra de admin/status já está centralizada no service, então o AP-14 está resolvido" | Resolvido é o item listado ter consumidor ou sumir. Regra centralizada em outro lugar com o item ainda morto = duas implementações = não resolvido. |
+| "Hash no cadastro e no login está feito; a migração das senhas antigas é detalhe" | A migração está na Recommendation, então é ação do finding. Sem ela, o banco existente segue com senha em texto puro e todo usuário antigo perde o login: AP-04 **não resolvido** (T-10 → Senhas legadas). |
+| "O smoke passou, então o finding de dado está resolvido" | O smoke roda em banco recriado pelo seed novo. Mudança de formato de dado persistido só se prova sobre a cópia do banco legado da Fase 1 (`06-validacao.md` → Dado legado). |
+| "Conferi a Recommendation lendo o código" | Leitura não conta. Cada ação vira uma linha de `recomendacoes.tsv` com um comando que a prova; o placar CRITICAL/HIGH é o que `recommendations.sh` imprime. |
 | "O usuário pode recusar o BC, então já registro como residual" | BC obrigatório recusado no GATE não vira residual: a Fase 3 termina com o critério "Zero CRITICAL/HIGH" **falho**, e você diz isso. |
 
 ---
@@ -86,7 +89,7 @@ Leia `references/01-analise-de-projeto.md` e aplique as heurísticas.
 5. **Domínio** — o que a aplicação faz, em uma linha, deduzido das rotas e das tabelas.
 6. **Nível de organização** — monolito flat / camadas nominais / camadas reais (critério no arquivo de referência).
 7. **Inventário de rotas** em `.refactor-arch/rotas.tsv`, uma por linha, formato `MÉTODO<TAB>PATH<TAB>BODY_JSON` (use `-` quando não houver body). Esse arquivo é o contrato que a Fase 3 tem que preservar.
-8. **Baseline de comportamento** — siga `references/06-validacao.md`: suba a aplicação, rode `scripts/smoke.sh .refactor-arch/baseline`, derrube a aplicação. Se algo não subir, registre como achado e siga.
+8. **Baseline de comportamento** — siga `references/06-validacao.md`: suba a aplicação, **salve o banco como a app legada o deixou em `.refactor-arch/db-legado/`** (antes do smoke), rode `scripts/smoke.sh .refactor-arch/baseline`, derrube a aplicação. Se algo não subir, registre como achado e siga.
 
 **Imprima exatamente neste formato.** Todas as linhas são obrigatórias, na ordem abaixo. Atributo que não se aplica ou não foi encontrado recebe `não detectado` ou `nenhum` — a linha nunca some.
 
@@ -135,6 +138,7 @@ Leia `references/02-catalogo-anti-patterns.md` e `references/03-template-relator
 - Todo finding com `arquivo:linha` conferido
 - Detecção de APIs deprecated executada (mesmo que o resultado seja "nenhuma encontrada")
 - `Recommendation` de todo finding CRITICAL/HIGH cobre **todas** as ocorrências listadas. "Proposto como trabalho separado" ou "fica como risco" não é recomendação
+- Recommendation que muda o formato de dado persistido (hash de senha, `UNIQUE`, coluna nova) diz como as **linhas existentes** migram (ex.: AP-04 → T-10 → Senhas legadas)
 - Finding AP-14: a Recommendation dá a **cada** símbolo listado um destino — `ativar → <quem passa a chamar>` ou `remover` (catálogo → AP-14)
 - Todo breaking change está marcado `[obrigatório]` (necessário para fechar CRITICAL/HIGH) ou `[opcional]` (MEDIUM/LOW)
 
@@ -161,6 +165,8 @@ Leia `references/04-guidelines-mvc.md` e `references/05-playbook-refatoracao.md`
 Escreva `.refactor-arch/plano-refatoracao.md` mapeando, em tabela: `finding (AP-xx) → transformação (T-xx) → arquivos afetados → onda`.
 
 Se houver finding AP-14, escreva também `.refactor-arch/itens-mortos.tsv`: uma linha por símbolo listado, com destino `ativar` (arquivo dono + regex do corpo da regra) ou `remover`; dependência do manifesto usa `dep-usar` ou `dep-remover` — formato em `06-validacao.md` → Itens mortos. Cada item `ativar` vira uma linha do plano com os consumidores que passam a chamá-lo.
+
+Escreva `.refactor-arch/recomendacoes.tsv`: **uma linha por ação** da Recommendation de cada finding CRITICAL/HIGH ("hash no cadastro, verificação no login, migração no boot" = 3 linhas), cada uma com o comando que prova a ação — formato em `06-validacao.md` → Recommendation parte a parte. Ação que muda dado persistido (hash, `UNIQUE`, coluna nova) tem a linha de migração e um check que roda sobre a cópia do banco legado. Cada linha vira uma linha do plano.
 
 A estrutura alvo depende do nível de organização detectado na Fase 1 — `04-guidelines-mvc.md` traz a receita para cada nível. Monolito flat e projeto com camadas nominais **não recebem o mesmo tratamento**.
 
@@ -191,7 +197,8 @@ Siga `references/06-validacao.md`. Aprovação exige **todos**:
 - Nenhum segredo literal restante no código-fonte
 - Rotas sensíveis exigem credencial: smoke anônimo devolve 401/403 em cada rota do finding AP-05, smoke com credencial (`SMOKE_HEADER`) devolve o status do baseline (`06-validacao.md` → Smoke autenticado)
 - Itens mortos do AP-14: `scripts/dead-items.sh` sai com 0 — cada item `ativar` tem consumidor e nenhuma cópia da regra; cada item `remover` sumiu (`06-validacao.md` → Itens mortos)
-- Zero finding CRITICAL ou HIGH remanescente — finding com parte das ocorrências corrigida **conta como remanescente**
+- Recommendation cumprida parte a parte: `scripts/recommendations.sh` sai com 0 — cada ação de cada CRITICAL/HIGH tem prova, inclusive migração de dado legado sobre a cópia de `.refactor-arch/db-legado/` (`06-validacao.md` → Recommendation parte a parte, Dado legado)
+- Zero finding CRITICAL ou HIGH remanescente — finding com parte das ocorrências **ou das ações da Recommendation** pendente **conta como remanescente**. O placar CRITICAL/HIGH de "Findings Resolved" é o que `recommendations.sh` imprimiu
 
 Se algum critério falhar, **diga qual falhou e por quê**. Não declare sucesso parcial como sucesso.
 
@@ -214,6 +221,7 @@ CRITICAL: <n>/<n> | HIGH: <n>/<n> | MEDIUM: <n>/<n> | LOW: <n>/<n>
   [x|!] No hardcoded secrets in source
   [x|!] Sensitive routes require credentials (anon <n>/<n> → 401/403, authenticated <n>/<n> = baseline)
   [x|!] Dead items wired or removed (dead-items.sh: <n>/<n> OK | no AP-14 finding)
+  [x|!] Every CRITICAL/HIGH recommendation part proven (recommendations.sh: <n>/<n> parts OK, legacy DB checked)
   [x|!] Zero CRITICAL/HIGH findings remaining (partial = remaining)
 ================================
 ```

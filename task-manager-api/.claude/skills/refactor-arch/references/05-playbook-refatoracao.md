@@ -547,16 +547,104 @@ def usuario_publico(u) -> dict:
     return {"id": u.id, "nome": u.nome, "email": u.email, "criado_em": u.criado_em.isoformat()}
 ```
 
+### Senhas legadas no banco existente
+
+Trocar o código de gravação e de login **não mexe nas linhas que já estão no banco**. Depois da T-10 o login
+passa a chamar `check_password_hash(row["senha"], senha)`; numa linha antiga `senha` ainda é `"123456"`, que
+não é hash nenhum → `False` → **todo usuário que já existia perde o login**, e a senha dele continua legível
+no banco. O smoke não percebe, porque o banco dele é recriado do zero pelo seed já com hash. A T-10 só está
+completa com a migração das linhas existentes.
+
+**Antes** — schema/boot só cria tabela e seed; linhas antigas ficam como estão
+```python
+# infra/schema.py
+def inicializar(database, senha_admin):
+    with database.conexao_avulsa() as conexao:
+        for ddl in _DDL:
+            conexao.execute(ddl)
+        if conexao.execute("SELECT COUNT(*) FROM produtos").fetchone()[0] == 0:
+            ...  # seed já com hash_senha(...) — só vale para banco novo
+```
+
+**Depois** — migração idempotente no boot, logo após o DDL, numa transação
+```python
+# models/usuario.py — a regra "isto já é hash?" mora com a regra de hash
+_PREFIXOS_HASH = ("scrypt:", "pbkdf2:")   # formato do werkzeug: "<método>$<salt>$<hash>"
+
+def eh_hash_de_senha(valor) -> bool:
+    return isinstance(valor, str) and valor.startswith(_PREFIXOS_HASH) and valor.count("$") >= 2
+```
+```python
+# infra/schema.py
+import logging
+
+from models.usuario import eh_hash_de_senha, hash_senha
+
+logger = logging.getLogger(__name__)
+
+def _migrar_senhas_legadas(conexao) -> int:
+    """Re-hasheia senhas gravadas em texto puro. Idempotente: linha já em hash é ignorada."""
+    legadas = [
+        (hash_senha(senha), id_)
+        for id_, senha in conexao.execute("SELECT id, senha FROM usuarios WHERE senha IS NOT NULL")
+        if not eh_hash_de_senha(senha)
+    ]
+    if legadas:
+        conexao.executemany("UPDATE usuarios SET senha = ? WHERE id = ?", legadas)
+    return len(legadas)
+
+def inicializar(database, senha_admin):
+    with database.conexao_avulsa() as conexao:
+        for ddl in _DDL:
+            conexao.execute(ddl)
+        conexao.execute("BEGIN")
+        migradas = _migrar_senhas_legadas(conexao)
+        conexao.execute("COMMIT")
+        if migradas:
+            logger.info("senhas legadas re-hasheadas: %d", migradas)   # conta, nunca o valor
+        ...  # seed
+```
+```js
+// Node (bcrypt): mesma forma — detecta pelo prefixo do formato, re-hasheia o resto
+const ehHash = (v) => typeof v === 'string' && /^\$2[aby]\$\d{2}\$/.test(v);
+const rows = await db.all('SELECT id, password FROM users WHERE password IS NOT NULL');
+await db.run('BEGIN');
+for (const { id, password } of rows.filter((r) => !ehHash(r.password))) {
+  await db.run('UPDATE users SET password = ? WHERE id = ?', [await bcrypt.hash(password, 12), id]);
+}
+await db.run('COMMIT');
+```
+
+Regras da migração:
+- **Texto puro é convertível:** o valor guardado *é* a senha, então `hash(valor)` produz exatamente o hash que o
+  login novo espera. Não há motivo para forçar redefinição nem para deixar para "o próximo login".
+- **Hash fraco (MD5/SHA1 sem salt) não é revertível.** Duas saídas, ambas mantêm o login funcionando:
+  (a) *envelopar* no boot — `hash_forte(md5_guardado)`, marcado com prefixo próprio (`legacy-md5$...`), e o login
+  verifica `check(hash_guardado, md5(senha))` para essas linhas e re-grava com `hash_forte(senha)` no sucesso;
+  (b) re-hash no próximo login bem-sucedido, verificando o formato antigo com a função antiga só para linhas
+  marcadas como legadas. Em ambas, o finding só fecha quando nenhuma linha fica com MD5/SHA1 nu.
+- **Idempotente:** rodar o boot duas vezes não re-hasheia hash (o detector usa o prefixo do formato da biblioteca).
+  Sem isso, o segundo boot transforma o hash em hash de hash e ninguém mais loga.
+- **Transacional:** falha no meio → rollback, nenhuma linha meio migrada.
+- **Detector conservador:** reconheça só o formato da biblioteca escolhida. "Tamanho > 50" ou "contém `$`" confunde
+  senha longa com hash e deixa ela em texto puro.
+- **Coluna lida por outro caminho:** se há outro ponto que lê a coluna (export, relatório), ele passa a ver hash — confira.
+- **Aval:** a migração listada na Recommendation é aprovada no GATE junto com o finding; não é decisão separada para depois.
+
+**Validar a migração** (`06-validacao.md` → Dado legado): suba a app refatorada sobre uma **cópia do banco
+legado** salvo na Fase 1; o login com a credencial do seed antigo responde o mesmo status do baseline; nenhuma linha
+de `usuarios.senha` fica fora do formato de hash; segundo boot não altera nenhuma linha.
+
 **Cuidados**
 - Nunca compare hash com `==` (timing attack). Use a função de verificação da biblioteca.
 - Alternativas: `bcrypt`, `argon2-cffi`, `werkzeug.security`. Node: `bcrypt`, `argon2`, `node:crypto.scrypt`.
-- Senhas existentes em texto puro/MD5 não são convertíveis. Opções: forçar redefinição, ou re-hash no próximo login bem-sucedido. **Migração de dado existente precisa de aval do usuário.**
+- Banco existente com senha legada **sempre** recebe a migração acima. Trocar só o código de gravação/login e declarar AP-04 resolvido deixa a senha em texto puro no banco e tranca para fora todo usuário antigo — o finding fica **não resolvido**.
 - Serializer com allowlist de campos, nunca `to_dict()` devolvendo tudo. Campo novo no model não vaza por acidente.
 - Token falso ou previsível (`fake-jwt-token-<id>`) é resolvido pela **T-16**. Se ele é ocorrência de finding CRITICAL, a troca é BC `[obrigatório]`, não sugestão.
 - **Política de senha.** Quando o relatório cita senha curta (ex.: mínimo de 4 caracteres) como ocorrência de finding HIGH/CRITICAL, `SENHA_MIN_LEN` (≥ 8, constante nomeada) é aplicado no cadastro e na troca de senha, com 400 para senha curta. Isso é BC `[obrigatório]` (o que hoje dá 201 passa a dar 400) — não fica como residual. Login de usuários antigos não é afetado: a política vale para senha nova.
 - Remover o campo `password` da resposta **é** breaking change. É um dos poucos que vale executar mesmo assim — registre explicitamente.
 
-**Validar:** `rg -i "md5|sha1|password.*==" ` vazio; nenhuma resposta contém campo de senha/hash; login válido continua funcionando.
+**Validar:** `rg -i "md5|sha1|password.*==" ` vazio; nenhuma resposta contém campo de senha/hash; login válido continua funcionando **em banco novo e em cópia do banco legado** (`06-validacao.md` → Dado legado); nenhuma linha da coluna de senha fora do formato de hash.
 
 ---
 

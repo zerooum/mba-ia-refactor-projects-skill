@@ -74,7 +74,8 @@ rg -n -i "btoa|atob|base64.*password|encrypt.*function|badCrypto"
 
 Sinais de criptografia caseira: loop de "rounds" manual, `substring()` no digest, base64 chamado de criptografia, comparação de hash com `==` (timing attack).
 **Por que importa:** MD5 sem salt cai em rainbow table instantaneamente. Criptografia caseira é sempre pior que a biblioteca padrão.
-→ **T-10**
+A Recommendation cobre as **senhas já gravadas**, não só o código: hash no cadastro/seed, verificação no login **e** migração no boot das linhas legadas (texto puro → re-hash direto; MD5/SHA1 → envelopar ou re-hash no login). Sem a migração, usuário existente perde o login e a senha segue legível no banco.
+→ **T-10** (→ Senhas legadas)
 
 ### AP-05 — Endpoint sensível sem autenticação ou autorização
 Rota que lê dado pessoal, movimenta dinheiro ou destrói estado, sem verificação de identidade.

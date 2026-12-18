@@ -211,6 +211,8 @@ Nas linhas CRITICAL e HIGH, as palavras "parcial" e "residual" não existem: o f
 | Matriz do AP-05 com `DELETE /recurso/<id>` em "dono ou admin" e `PUT /recurso/<id>` em "autenticado" | Escritas no mesmo recurso ficam na mesma classe (T-16 → Coerência por recurso) |
 | Recommendation do AP-14 "ativar o que é regra do domínio" sem dizer quem chama cada item | Um destino por símbolo: `ativar → <consumidores>` (e quais cópias somem) ou `remover` (catálogo → AP-14) |
 | Resultado da Fase 3 declara método de model "ativado" que segue sem chamador, com a regra reescrita em service/middleware | É não resolvido. `dead-items.sh` reprova; ligue o item às cópias ou remova-o |
+| Recommendation do AP-04 só troca o código de gravação/login, sem dizer o que acontece com as senhas já gravadas | Inclui "migração no boot que re-hasheia as linhas legadas" (T-10 → Senhas legadas). Toda mudança de formato de dado persistido diz como as linhas existentes migram |
+| Resultado da Fase 3 declara CRITICAL n/n com uma ação da Recommendation (ex.: migração no boot) não implementada | É não resolvido. O placar CRITICAL/HIGH vem de `recommendations.sh`, que roda uma prova por ação |
 | "AP-16 parcial" / "AP-05 residual" no resultado da Fase 3 | CRITICAL/HIGH é resolvido ou não resolvido. Parcial = não resolvido |
 | Só salvar o arquivo, sem dizer nada no terminal | O terminal recebe sumário + índice + caminho do arquivo |
 | Seção de deprecated omitida quando nada foi achado | Escreva "Nenhuma API deprecated encontrada" — omitir esconde se a checagem rodou |
