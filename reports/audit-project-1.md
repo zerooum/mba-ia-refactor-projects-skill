@@ -3,10 +3,10 @@
 ARCHITECTURE AUDIT REPORT
 ================================
 Project: code-smells-project
-Stack:   Python 3 + Flask 3.1.1 (sqlite3 driver cru)
+Stack:   Python 3 + Flask 3.1.1 (flask-cors 5.0.1, sqlite3 driver cru)
 Files:   4 analyzed | 780 lines of code
 Routes:  19 endpoints
-Date:    2026-12-15
+Date:    2026-12-18
 ================================
 ```
 
@@ -16,340 +16,361 @@ Date:    2026-12-15
 |---|---|
 | CRITICAL | 6 |
 | HIGH | 7 |
-| MEDIUM | 3 |
+| MEDIUM | 4 |
 | LOW | 2 |
-| **Total** | **18** |
+| **Total** | **19** |
 
-Nível de organização: **Nível 1 — monolito flat**. `app.py`, `controllers.py`, `models.py` e
-`database.py` soltos na raiz; `models.py` mistura SQL, serialização e regra de negócio de 4 domínios;
-`app.py` registra rotas **e** executa SQL; `controllers.py:266` consulta o banco direto.
+Nível de organização: **Nível 1 — monolito flat.** `app.py`, `controllers.py`, `models.py` e `database.py` soltos na
+raiz; `app.py` registra rotas **e** executa SQL (`app.py:49-55`, `app.py:66-69`); `models.py` mistura SQL,
+serialização e regra de negócio de 4 domínios; `database.py` faz conexão, DDL e seed.
 
 ## Findings
-
-### [CRITICAL] Dado sensível vazado na resposta (AP-06)
-
-- **File:** `controllers.py:286-289`
-- **Occurrences:** 23
-  - `controllers.py:289` — `/health` devolve `secret_key` literal
-  - `controllers.py:287-288` — `/health` devolve `db_path` e `debug`
-  - `models.py:83` — `get_todos_usuarios` serializa `senha` (`GET /usuarios`)
-  - `models.py:99` — `get_usuario_por_id` serializa `senha` (`GET /usuarios/<id>`)
-  - `str(e)` no corpo de 500: `controllers.py:12`, `22`, `62`, `96`, `109`, `126`, `134`, `144`, `165`, `186`, `220`, `227`, `235`, `255`, `262`, `292`, `app.py:78`
-- **Description:** Segredo de assinatura, senha dos usuários e mensagens internas de exceção vão no corpo HTTP.
-- **Impact:** **Verificado em execução.** `GET /usuarios/1` devolve a senha do admin em texto puro; `GET /health`
-  (pública) devolve a `SECRET_KEY`, o que permitiria forjar qualquer token emitido com ela;
-  `POST /produtos` com `preco:"10"` devolveu 500 com `"'<' not supported between instances of 'str' and 'int'"`.
-- **Recommendation:** Serializer de usuário sem `senha`; `/health` sem `secret_key`, `db_path`, `debug` (BC-3);
-  500 com mensagem genérica na mesma chave `erro`, detalhe só no log (T-07 + T-10).
 
 ### [CRITICAL] SQL Injection por concatenação (AP-02)
 
 - **File:** `models.py:109-111`
 - **Occurrences:** 22
-  - `models.py:110` — `login_usuario`: `email` e `senha` do body concatenados no `WHERE`
-  - `models.py:48-49` — `criar_produto`: `nome`, `descricao`, `categoria` do body
-  - `models.py:58-60` — `atualizar_produto`: `nome`, `descricao`, `categoria` do body
-  - `models.py:127-128` — `criar_usuario`: `nome`, `email`, `senha` do body
-  - `models.py:140` — `criar_pedido`: `item["produto_id"]` do body (aceita string)
-  - `models.py:149-150` — `criar_pedido`: `usuario_id` do body (aceita string)
-  - `models.py:155` — `criar_pedido`: `item["produto_id"]`
-  - `models.py:158-160` — `criar_pedido`: `produto_id`, `quantidade` do body
-  - `models.py:164-165` — `criar_pedido`: `quantidade`, `produto_id` do body
-  - `models.py:291` — `buscar_produtos`: `termo` (query param `q`) no `LIKE`
-  - `models.py:293` — `buscar_produtos`: `categoria` (query param)
-  - `models.py:295` — `buscar_produtos`: `preco_min` (convertido a float, concatenado)
-  - `models.py:297` — `buscar_produtos`: `preco_max` (convertido a float, concatenado)
-  - `models.py:280` — `atualizar_status_pedido`: `novo_status` (hoje filtrado por whitelist no controller) e `pedido_id`
-  - `models.py:28` — `get_produto_por_id` (`id` de rota `<int:id>`)
-  - `models.py:68` — `deletar_produto`
-  - `models.py:92` — `get_usuario_por_id`
-  - `models.py:174` — `get_pedidos_usuario`
-  - `models.py:188` — `get_pedidos_usuario` (itens)
-  - `models.py:192` — `get_pedidos_usuario` (nome do produto)
-  - `models.py:220` — `get_todos_pedidos` (itens)
-  - `models.py:224` — `get_todos_pedidos` (nome do produto)
-- **Description:** Todas as queries de runtime em `models.py` são montadas com `+` e `str()`. Nenhuma usa
-  placeholder; só o seed (`database.py:71`, `database.py:81`) usa `?`. As 14 primeiras recebem texto vindo
-  da requisição; as demais concatenam inteiros de rota (hoje seguras pelo conversor `<int:>`, mas com o mesmo padrão).
+  - `models.py:109-111` — `login_usuario`: `email` e `senha` do body concatenados no `WHERE`
+  - `models.py:47-50` — `criar_produto`: `nome`, `descricao`, `categoria` do body
+  - `models.py:57-61` — `atualizar_produto`: idem
+  - `models.py:126-129` — `criar_usuario`: `nome`, `email`, `senha` do body
+  - `models.py:289-299` — `buscar_produtos`: `termo` (4 fragmentos: `:291`, `:293`, `:295`, `:297`) e `categoria` da query string
+  - `models.py:140` — `criar_pedido`: `item["produto_id"]` do body (não tipado)
+  - `models.py:148-151` — `criar_pedido`: `usuario_id` do body no `INSERT INTO pedidos`
+  - `models.py:155` — `criar_pedido`: `produto_id` do body
+  - `models.py:157-161` — `criar_pedido`: `produto_id`, `quantidade` do body no `INSERT INTO itens_pedido`
+  - `models.py:163-166` — `criar_pedido`: `quantidade`, `produto_id` do body no `UPDATE produtos`
+  - `models.py:279-281` — `atualizar_status_pedido`
+  - `models.py:28`, `models.py:68`, `models.py:92`, `models.py:174`, `models.py:188`, `models.py:192`, `models.py:220`, `models.py:224` — ids concatenados (path param `int`, mas mesmo padrão inseguro)
+- **Description:** Toda query de runtime é montada com `+`. Nenhuma usa placeholder, embora o seed
+  (`database.py:70-73`, `:80-83`) já use `?`.
 - **Impact:** **Verificado em execução.** `POST /login` com
-  `{"email":"admin@loja.com' OR '1'='1","senha":"x' OR '1'='1"}` respondeu 200 e autenticou como `Admin`
-  (`tipo: admin`) sem a senha. Qualquer rota de escrita permite alterar/destruir tabelas.
-- **Recommendation:** Reescrever as 22 queries com placeholders `?` e tupla de parâmetros, dentro de
-  repositórios por agregado (produto, usuário, pedido). `LIKE` recebe `f"%{termo}%"` como parâmetro. (T-02)
+  `{"email":"admin@loja.com' OR '1'='1' --","senha":"x"}` retornou HTTP 200 e autenticou como `Admin`
+  (`tipo: admin`) sem senha. `GET /produtos/busca?q=...` e `POST /produtos` permitem ler/alterar qualquer tabela.
+- **Recommendation:** Trocar **todas** as 22 montagens por queries parametrizadas (`?`) dentro de repositórios
+  (`src/models/*_repository.py`); `buscar_produtos` monta só a lista de cláusulas fixas e passa os valores
+  em `params`. Nenhum `execute` com `+`/f-string em `src/`. (T-02)
 
-### [CRITICAL] Endpoint sensível sem autenticação — ausência total de autenticação (AP-05)
+### [CRITICAL] Endpoint sensível sem autenticação ou autorização (AP-05)
 
-- **File:** `app.py:11-30`
-- **Occurrences:** 13 rotas não públicas + login sem credencial
-  - `app.py:59-78` — `POST /admin/query` executa SQL arbitrário do body (`cursor.execute(query)`, `app.py:69`)
-  - `app.py:47-57` — `POST /admin/reset-db` apaga as 4 tabelas
-  - `app.py:14` — `POST /produtos`
-  - `app.py:15` — `PUT /produtos/<id>`
-  - `app.py:16` — `DELETE /produtos/<id>`
-  - `app.py:18` — `GET /usuarios` (lista todos os usuários)
+- **File:** `app.py:59-78`
+- **Occurrences:** 14 rotas sem guard (zero guards no projeto; `/login` não emite credencial)
+  - `app.py:59-78` — `POST /admin/query`: executa SQL arbitrário vindo do body (`cursor.execute(query)` em `app.py:69`)
+  - `app.py:47-57` — `POST /admin/reset-db`: apaga as 4 tabelas
+  - `app.py:14`, `app.py:15`, `app.py:16` — `POST /produtos`, `PUT /produtos/<id>`, `DELETE /produtos/<id>`
+  - `app.py:18` — `GET /usuarios` (lista todos com senha)
   - `app.py:19` — `GET /usuarios/<id>` (IDOR: qualquer id)
-  - `app.py:23` — `POST /pedidos` (cria pedido em nome de qualquer `usuario_id` do body)
+  - `app.py:23` — `POST /pedidos` (cria pedido em nome de qualquer `usuario_id`)
   - `app.py:24` — `GET /pedidos` (todos os pedidos)
   - `app.py:25` — `GET /pedidos/usuario/<usuario_id>` (IDOR)
-  - `app.py:26` — `PUT /pedidos/<id>/status` (aprovar/cancelar qualquer pedido)
+  - `app.py:26` — `PUT /pedidos/<id>/status`
   - `app.py:28` — `GET /relatorios/vendas` (faturamento)
-  - `controllers.py:167-186` — `POST /login` valida a senha mas não emite credencial nenhuma
-- **Description:** Não existe nenhum guard no projeto (`rg "login_required|token|before_request"` → nenhum).
-  `/login` devolve só os dados do usuário; nada é exigido depois.
-- **Impact:** Qualquer cliente anônimo lê todos os usuários, muda status de pedidos, altera preços,
-  zera o banco (`/admin/reset-db`) ou executa `DROP TABLE` via `/admin/query`.
-- **Recommendation:** T-16 — `/login` passa a emitir token assinado com `SECRET_KEY` (chave `token`
-  **adicionada** à resposta, aditivo); guard por classe, cobrindo **todas** as rotas:
-  - **pública:** `GET /`, `GET /health`, `GET /produtos`, `GET /produtos/busca`, `GET /produtos/<id>`, `POST /usuarios`, `POST /login`
-  - **autenticado + dono-ou-admin:** `GET /usuarios/<id>`, `GET /pedidos/usuario/<usuario_id>`, `POST /pedidos` (`usuario_id` do body tem que ser o do token, salvo admin)
-  - **admin:** `POST /produtos`, `PUT /produtos/<id>`, `DELETE /produtos/<id>`, `GET /usuarios`, `GET /pedidos`, `PUT /pedidos/<id>/status`, `GET /relatorios/vendas`, `POST /admin/reset-db`
-  - **remover:** `POST /admin/query` — guard não resolve execução arbitrária (BC-2).
+  - `controllers.py:167-186` — `POST /login` só devolve o usuário, sem token: não há credencial para exigir
+- **Description:** Nenhuma rota verifica identidade. A única "autenticação" é `login`, que não emite nada.
+- **Impact:** Qualquer cliente anônimo zera o banco (`POST /admin/reset-db`), executa `DROP TABLE` ou lê
+  `usuarios` inteira via `POST /admin/query`, altera preço/estoque e status de pedidos, e lê dados pessoais de
+  todos os usuários.
+- **Recommendation:** `/login` passa a emitir token assinado (chave nova `token` na resposta, aditiva) e cada rota
+  recebe o guard da sua classe (T-16):
+
+| Rota | Classe |
+|---|---|
+| `GET /`, `GET /health`, `GET /produtos`, `GET /produtos/busca`, `GET /produtos/<id>`, `POST /usuarios`, `POST /login` | pública |
+| `POST /pedidos` | autenticado, e `usuario_id` do body = próprio usuário ou admin (dono-ou-admin) |
+| `GET /usuarios/<id>`, `GET /pedidos/usuario/<usuario_id>` | dono-ou-admin |
+| `POST /produtos`, `PUT /produtos/<id>`, `DELETE /produtos/<id>`, `GET /usuarios`, `GET /pedidos`, `PUT /pedidos/<id>/status`, `GET /relatorios/vendas`, `POST /admin/reset-db` | admin |
+| `POST /admin/query` | **remover** (guard não resolve execução arbitrária — BC-2) |
+
+  Anônimo → 401; autenticado sem permissão → 403. (T-16)
 
 ### [CRITICAL] Credenciais e segredos hardcoded (AP-01)
 
 - **File:** `app.py:7`
-- **Occurrences:** 5
+- **Occurrences:** 6
   - `app.py:7` — `SECRET_KEY` literal
+  - `controllers.py:289` — a mesma `SECRET_KEY` repetida literal na resposta do `/health`
   - `app.py:8` — `DEBUG = True` literal
   - `app.py:88` — `app.run(host="0.0.0.0", port=5000, debug=True)`: debugger Werkzeug exposto na rede
-  - `controllers.py:289` — mesma `SECRET_KEY` copiada como literal no `/health`
-  - `database.py:76` — senha do usuário admin do seed literal no código
-- **Description:** Configuração e credenciais vivem no código; não há leitura de ambiente em lugar nenhum
-  (`database.py:2` importa `os` e não usa).
-- **Impact:** Quem lê o repositório tem a chave de assinatura e a senha do admin; `debug=True` + `0.0.0.0`
-  permite execução de código pelo console do Werkzeug a partir de qualquer host da rede.
-- **Recommendation:** `src/config/settings.py` lendo `SECRET_KEY`, `DEBUG` (padrão off), `HOST`, `PORT`,
-  `DB_PATH`, `ADMIN_SEED_PASSWORD` de env/`.env`; `.env.example` com `CHANGE_ME`; `.env` já está no
-  `.gitignore`. A chave atual foi commitada: rotacionar. (T-01)
+  - `database.py:76-78` — senhas do seed (`admin` e 2 clientes) literais
+  - `database.py:5` — caminho do banco literal, relativo ao CWD
+- **Description:** Toda configuração é literal no código; nenhuma leitura de ambiente.
+- **Impact:** Quem lê o repositório forja sessão/token com a `SECRET_KEY` e conhece a senha do admin.
+  `debug=True` + `0.0.0.0` expõe o console interativo do Werkzeug (execução de código) a qualquer host da rede.
+  A chave está no histórico do git: precisa ser **rotacionada**, não só movida.
+- **Recommendation:** `src/config/settings.py` lê `SECRET_KEY` (obrigatória, nova), `DEBUG` (default off),
+  `HOST` (default `127.0.0.1`), `PORT`, `DB_PATH` (default `loja.db` resolvido a partir da raiz do projeto) e
+  `SEED_ADMIN_PASSWORD`/`SEED_CLIENT_PASSWORD` do ambiente (`.env` via `python-dotenv`); `.env.example` com
+  `CHANGE_ME`; `.env` no `.gitignore`; `/health` deixa de ecoar a chave (BC-4). (T-01)
+
+### [CRITICAL] Dado sensível vazado na resposta (AP-06)
+
+- **File:** `controllers.py:286-289`
+- **Occurrences:** 21
+  - `controllers.py:289` — `/health` devolve `"secret_key"`
+  - `controllers.py:287` — `/health` devolve `"db_path"` (caminho interno)
+  - `models.py:83` — `get_todos_usuarios` serializa `"senha"` → `GET /usuarios`
+  - `models.py:99` — `get_usuario_por_id` serializa `"senha"` → `GET /usuarios/<id>`
+  - `controllers.py:12`, `:22`, `:62`, `:96`, `:109`, `:126`, `:134`, `:144`, `:165`, `:186`, `:220`, `:227`, `:235`, `:255`, `:262`, `:292` e `app.py:78` — `jsonify({"erro": str(e)})` (17x)
+- **Description:** Respostas HTTP carregam segredo, senha e mensagem interna de exceção.
+- **Impact:** **Verificado em execução.** `GET /health` devolveu a `SECRET_KEY`; `GET /usuarios/1` devolveu
+  `"senha":"admin123"`; `POST /produtos` com `"preco":"dez"` devolveu `"'<' not supported between instances of
+  'str' and 'int'"`; `GET /produtos/busca?q=%' UNION...` devolveu o erro do parser SQL (ajuda a calibrar injection).
+- **Recommendation:** Serializer de usuário sem `senha` (BC-3); `/health` sem `secret_key` e `db_path` (BC-4);
+  handler central (`@app.errorhandler(Exception)`) que loga a exceção e responde `{"erro": "Erro interno do
+  servidor"}` com 500 — mesma chave, sem `str(e)`. (T-07 + T-10)
 
 ### [CRITICAL] Senha em texto puro (AP-04)
 
 - **File:** `models.py:109-111`
-- **Occurrences:** 4
-  - `database.py:31` — coluna `senha TEXT` guarda o valor cru
-  - `database.py:76-82` — seed insere senhas em texto puro
-  - `models.py:127-128` — `criar_usuario` grava a senha recebida sem hash
-  - `models.py:110` — `login_usuario` compara a senha no `WHERE senha = '...'`
-- **Description:** Nenhum hash em nenhum ponto do ciclo de vida da senha.
-- **Impact:** Qualquer leitura do banco (ou de `GET /usuarios`, ou de `/admin/query`) entrega todas as senhas utilizáveis.
-- **Recommendation:** `werkzeug.security.generate_password_hash` no cadastro e no seed,
-  `check_password_hash` no login (busca por email, compara em Python); migração no boot que re-hasheia
-  linhas legadas em texto puro. Contrato HTTP inalterado. (T-10)
+- **Occurrences:** 3
+  - `models.py:126-129` — `criar_usuario` grava `senha` como veio
+  - `database.py:75-83` — seed grava senhas em texto puro
+  - `models.py:109-111` — login compara senha em texto puro dentro do SQL (`senha = '...'`)
+- **Description:** Nenhum hash em lugar nenhum; a senha é dado comum na tabela `usuarios`.
+- **Impact:** Qualquer leitura do banco (ou de `GET /usuarios`, ou de `POST /admin/query`) entrega a senha
+  de todos os usuários, reutilizável em outros serviços.
+- **Recommendation:** (1) hash com `werkzeug.security.generate_password_hash` no cadastro e no seed;
+  (2) login busca por email (parametrizado) e verifica com `check_password_hash`; (3) **migração no boot**: toda
+  linha de `usuarios.senha` fora do formato de hash (`scrypt:`/`pbkdf2:`) é re-hasheada a partir do texto puro
+  existente — idempotente (hash não é re-hasheado). Assim os usuários do banco legado continuam logando com a
+  mesma senha. (T-10 → Senhas legadas)
 
 ### [CRITICAL] God File (AP-03)
 
 - **File:** `models.py:1-314`
-- **Occurrences:** 3
-  - `models.py:1-314` — 4 domínios (produto, usuário, pedido, relatório) + SQL + serialização + regra de negócio (desconto `models.py:256-262`, checagem de estoque `models.py:139-146`)
-  - `app.py:1-88` — criação da app, config, registro de rotas e handlers com SQL direto (`app.py:47-78`)
-  - `controllers.py:1-292` — HTTP + validação + "notificações" + query direta (`controllers.py:264-274`) para 5 domínios
-- **Description:** Nenhuma camada tem responsabilidade única; cada arquivo cruza HTTP, regra e banco.
-- **Impact:** Qualquer mudança de regra (ex.: faixa de desconto) exige mexer no arquivo que também monta SQL;
-  nada é testável sem Flask + SQLite reais.
-- **Recommendation:** Quebrar em `src/` por camada e domínio: `models/` (entidades + regra + repositórios),
-  `controllers/` (orquestração), `views/` (blueprints + serializers + validators), `config/`, `infra/`. (T-03)
+- **Occurrences:** 4
+  - `models.py:1-314` — SQL + serialização + regra de negócio (estoque/total `:138-146`, desconto `:256-262`) de 4 domínios (produto, usuário, pedido, relatório)
+  - `controllers.py:1-292` — handlers HTTP de 5 domínios + validação + notificação + SQL direto (`:266-274`)
+  - `app.py:1-88` — config + registro de rotas + handlers admin com SQL + bootstrap
+  - `database.py:1-86` — conexão global + DDL + seed
+- **Description:** Não há fronteira de camada nem de domínio; cada arquivo faz o trabalho de 2–4 camadas.
+- **Impact:** Qualquer mudança (ex.: trocar a regra de desconto) obriga a abrir o arquivo que também
+  contém SQL e serialização de 3 outros domínios; nada é testável isoladamente.
+- **Recommendation:** Quebrar em `src/` por camada e domínio: `config/`, `infra/` (conexão, schema, seed),
+  `models/` (entidades + regras + repositórios por domínio), `controllers/` (orquestração), `views/`
+  (blueprints + serializers + validators), `middlewares/` (auth, erro). (T-03)
+
+### [HIGH] Validação ausente ou divergente (AP-16) — promovido de MEDIUM
+
+- **File:** `controllers.py:195-201`
+- **Occurrences:** 10
+  - `controllers.py:195-201` + `models.py:138-146` — `quantidade` dos itens sem checagem de tipo/faixa: **verificado**, `quantidade:-5` criou pedido com `total: -29999.95` e **aumentou** o estoque de 10 para 15
+  - `controllers.py:195-198` — `usuario_id` não verificado: **verificado**, pedido criado para `usuario_id: 999` inexistente
+  - `models.py:140-146` — item sem `produto_id`/`quantidade` → `KeyError` → 500
+  - `controllers.py:43-46`, `controllers.py:87-90` — `preco`/`estoque` sem checagem de tipo: string → `TypeError` → 500 (verificado)
+  - `controllers.py:64-93` vs `controllers.py:24-58` — update não valida tamanho de `nome` nem `categoria` (create valida `:47-54`)
+  - `controllers.py:153-158` — `email` sem validação de formato
+  - `controllers.py:153-160` + `database.py:30` — email sem checagem de duplicidade e sem `UNIQUE`: **verificado**, segundo `joao@email.com` criado com id 4
+  - `controllers.py:155-158` — senha sem política mínima (aceita `"1"`)
+  - `controllers.py:118-121` — `float(preco_min)`/`float(preco_max)` sem `try` → 500
+  - `controllers.py:237-245` — `PUT /pedidos/<id>/status` em pedido inexistente responde 200 "Status atualizado" (verificado); `controllers.py:169-170` login sem body → 500
+- **Description:** Entrada usada sem checagem de presença, tipo e faixa; regras de create e update divergem.
+- **Promoção:** atinge caminho de **pagamento** (total do pedido negativo, estoque inflado) e de
+  **autenticação** (senha sem política, conta duplicada por email).
+- **Impact:** Cliente gera pedido de valor negativo e infla o estoque; duas contas com o mesmo email tornam o
+  login ambíguo (o `fetchone` pega a primeira); entrada malformada vira 500 em vez de 400.
+- **Recommendation:** Validators em `src/views/validators.py` aplicados igual em create e update: números
+  (`preco`, `estoque`, `quantidade`, `preco_min/max`) com tipo e faixa (`quantidade` inteiro ≥ 1), itens com
+  `produto_id` e `quantidade`, `usuario_id` existente, email com formato, senha ≥ 8 caracteres no cadastro,
+  email duplicado → 400, pedido inexistente → 404, body ausente → 400 (BC-5). Índice `UNIQUE` em
+  `usuarios.email` criado por **migração no boot** sobre o banco existente; se o banco legado já tiver emails
+  duplicados, o boot aborta listando-os (decisão do operador, não apagamos usuário). O snapshot legado não tem
+  duplicados. (T-09 + T-10)
 
 ### [HIGH] Erro sem tratamento centralizado (AP-11)
 
 - **File:** `controllers.py:10-12`
 - **Occurrences:** 17
-  - `controllers.py:10`, `21`, `60`, `95`, `108`, `125`, `133`, `143`, `164`, `185`, `218`, `226`, `234`, `254`, `261`, `291`, `app.py:77` — mesmo `except Exception as e → 500` copiado
-- **Description:** Não há `@app.errorhandler`; cada handler repete o bloco e converte qualquer exceção,
-  inclusive erro de validação, em 500.
-- **Impact:** **Verificado:** `POST /login` sem `Content-Type` → 500 (`415 Unsupported Media Type` vazado no corpo);
-  `GET /produtos/busca?preco_min=abc` → 500. Erro de cliente vira erro de servidor.
-- **Recommendation:** Hierarquia de exceções de domínio (`ValidacaoError`→400, `NaoEncontradoError`→404,
-  `NaoAutorizadoError`→401, `ProibidoError`→403) + `errorhandler` central; handlers sem `try`. (T-07)
+  - `controllers.py:10`, `:21`, `:60`, `:95`, `:108`, `:125`, `:133`, `:143`, `:164`, `:185`, `:218`, `:226`, `:234`, `:254`, `:261`, `:291` e `app.py:77` — `except Exception as e: return jsonify({"erro": str(e)}), 500` copiado
+- **Description:** Mesmo bloco `try/except → 500` em todos os handlers, sem `@app.errorhandler`.
+- **Impact:** Erro de validação, erro de banco e bug viram o mesmo 500 com mensagem interna; tratar diferente
+  exige editar 17 lugares.
+- **Recommendation:** Exceções de domínio (`ValidationError` → 400, `NotFoundError` → 404,
+  `AuthError` → 401/403) + `@app.errorhandler` central em `src/middlewares/error_handler.py`; os 17 `try/except`
+  somem. (T-07)
 
-### [HIGH] Validação ausente ou divergente (AP-16) — promovido: toca autenticação e dado pessoal
+### [HIGH] Fluxo multi-escrita sem transação (AP-12)
 
-- **File:** `controllers.py:43-54`
-- **Occurrences:** 10
-  - `controllers.py:43-46` — `preco < 0` / `estoque < 0` sem checar tipo (string → 500, verificado)
-  - `controllers.py:87-90` — mesmo problema no update
-  - `controllers.py:72-90` — update não valida tamanho do nome nem categoria (create valida, `controllers.py:47-54`)
-  - `controllers.py:118-121` — `float(preco_min)` sem `try` (verificado: 500)
-  - `controllers.py:153-158` — email sem validação de formato; senha sem política mínima
-  - `controllers.py:160` + `database.py:29` — email duplicado aceito (sem checagem e sem `UNIQUE`; verificado: 201 duas vezes)
-  - `controllers.py:195-201` — `usuario_id` e itens sem checagem de tipo
-  - `models.py:144-146` — `quantidade` sem checagem de sinal: **verificado**, pedido com `quantidade:-5` respondeu 201 com `total` negativo
-  - `controllers.py:169-171` — `dados.get` em `None` quando body não é JSON (500)
-  - `controllers.py:239-240` — idem em `atualizar_status_pedido`
-- **Description:** Entrada usada sem checagem de tipo/formato; create e update de produto divergem; cadastro
-  aceita qualquer senha e email repetido.
-- **Impact:** Pedido com quantidade negativa gera faturamento negativo no relatório; email duplicado torna o
-  login ambíguo; erros de tipo viram 500.
-- **Recommendation:** Validators em `views/validators.py` compartilhados entre create e update; tipo
-  numérico, `quantidade` inteiro > 0, email com formato, senha ≥ 8 caracteres, email único (checagem +
-  índice `UNIQUE`). Respostas 400 (409 para email duplicado) — BC-4. (T-09 + T-10)
+- **File:** `models.py:133-169`
+- **Occurrences:** 3
+  - `models.py:148-168` — `criar_pedido`: `INSERT pedidos` + N `INSERT itens_pedido` + N `UPDATE produtos` sem transação explícita nem rollback
+  - `models.py:138-146` + `models.py:163-166` — check-then-act: estoque lido e decrementado sem condição atômica (race → estoque negativo)
+  - `app.py:51-55` — `reset-db` com 4 `DELETE` sem rollback em caso de falha
+- **Description:** Escritas relacionadas soltas, numa conexão global compartilhada (AP-09).
+- **Impact:** Exceção no meio de `criar_pedido` deixa `INSERT`s pendentes na conexão compartilhada, que são
+  **gravados pelo `commit()` da próxima requisição de qualquer cliente** — pedido sem itens ou com estoque não
+  baixado. Dois pedidos simultâneos do último item vendem 2.
+- **Recommendation:** `criar_pedido` numa transação única (`with conn:` → commit/rollback), decremento atômico
+  `UPDATE produtos SET estoque = estoque - ? WHERE id = ? AND estoque >= ?` checando `rowcount` (falha → rollback
+  + 400 "Estoque insuficiente"); `reset-db` numa transação. (T-13)
 
-### [HIGH] Regra de negócio no controller / Fat Controller (AP-07)
+### [HIGH] Estado global mutável (AP-09)
+
+- **File:** `database.py:4-10`
+- **Occurrences:** 2
+  - `database.py:4`, `database.py:8` — `db_connection` global reatribuído
+  - `database.py:10` — `check_same_thread=False`: uma conexão SQLite para todas as threads do servidor
+- **Description:** Singleton de conexão compartilhado entre requisições concorrentes.
+- **Impact:** Transações de requisições diferentes se misturam (ver AP-12); sob carga, `sqlite3.ProgrammingError`
+  / estado intermediário visível entre requisições.
+- **Recommendation:** Conexão por requisição em `flask.g`, fechada em `teardown_appcontext`; sem `global`
+  e sem `check_same_thread=False`. (T-13 / T-06)
+
+### [HIGH] Regra de negócio na rota / Fat Controller (AP-07)
 
 - **File:** `controllers.py:24-62`
-- **Occurrences:** 5
-  - `controllers.py:28-54` — validação + lista `categorias_validas` dentro do handler `criar_produto`
-  - `controllers.py:72-90` — validação copiada em `atualizar_produto`
-  - `controllers.py:208-210` — efeitos colaterais de notificação (email/SMS/push) no handler `criar_pedido`
-  - `controllers.py:242-250` — lista de status válidos e regra "aprovado → preparar envio / cancelado → devolver estoque" no handler
-  - `controllers.py:157-158` — regra de obrigatoriedade do cadastro no handler
-- **Description:** Handlers decidem regra de domínio em vez de só orquestrar.
-- **Impact:** Regra só testável via HTTP; create e update já divergiram (AP-16).
-- **Recommendation:** Regras para `models/` (constantes de categoria/status, entidade `Pedido`), validação
-  para `views/validators.py`, notificações para `infra/notificador.py` chamado pelo controller. (T-04)
-
-### [HIGH] Acoplamento forte sem injeção de dependência (AP-08)
-
-- **File:** `models.py:1`
-- **Occurrences:** 5
-  - `models.py:1` — `from database import get_db` global
-  - `controllers.py:3` — idem
-  - `app.py:4` — idem
-  - `controllers.py:208-210` — notificação hardcoded como `print`, sem ponto de substituição
-  - `controllers.py:248-250` — idem
-- **Description:** Cada módulo puxa a conexão global e implementa efeito colateral inline.
-- **Impact:** Impossível testar controller sem SQLite real; trocar o canal de notificação exige editar o handler.
-- **Recommendation:** Repositórios recebem a conexão (`get_db()` do contexto da requisição); notificador
-  como módulo de `infra/` injetado/chamado pelo controller. (T-05)
+- **Occurrences:** 6
+  - `controllers.py:24-62`, `controllers.py:64-96` — validação e regra de produto inteira no handler; lista `categorias_validas` literal em `:52`
+  - `controllers.py:237-255` — lista de status válidos literal (`:242`) e efeitos de transição (`:247-250`) no handler
+  - `controllers.py:208-210` — "notificação" (email/SMS/push) disparada no handler
+  - `controllers.py:264-292` — handler de health monta contagens com SQL próprio
+  - `models.py:256-262` — regra de desconto por faixa de faturamento enterrada na função de acesso a dados
+  - `models.py:138-146` — regra de estoque/total do pedido misturada às queries
+- **Description:** Decisões de domínio vivem no handler HTTP ou entrelaçadas com SQL.
+- **Impact:** A regra de desconto e a de estoque só são testáveis com banco real e HTTP; categorias/status são
+  reescritos em cada lugar que precisa.
+- **Recommendation:** Regras para `src/models/` (`Produto.CATEGORIAS`, `Pedido.STATUS`, `Pedido.calcular_total`,
+  `Relatorio.desconto_por_faturamento`), orquestração em `src/controllers/`, notificação em
+  `src/infra/notificador.py` chamada pelo controller; handlers em `src/views/` só fazem
+  parse → controller → serializer. (T-04)
 
 ### [HIGH] Camada pulada (AP-10)
 
 - **File:** `app.py:47-78`
 - **Occurrences:** 3
-  - `app.py:49-55` — `reset_database` executa `DELETE` direto na rota
-  - `app.py:66-76` — `executar_query` executa SQL direto na rota
-  - `controllers.py:266-274` — `health_check` abre cursor e conta tabelas sem passar pelo model
-- **Description:** Rotas/controllers falam com o banco sem passar pela camada de dados.
-- **Impact:** Duas portas para o banco; a camada de model não é o único ponto de acesso, então
-  parametrização e transação aplicadas nela não cobrem tudo.
-- **Recommendation:** `reset` e contagens do health em `models/sistema_repository.py`, chamados via controller;
-  `/admin/query` removida (BC-2). (T-04, T-05)
+  - `app.py:49-55` — rota `reset-db` executa `DELETE` direto
+  - `app.py:66-69` — rota `admin/query` executa SQL direto
+  - `controllers.py:266-274` — `health_check` executa `SELECT COUNT(*)` direto
+- **Description:** Camada de entrada falando com o banco sem passar por model/repositório.
+- **Impact:** Schema vaza para a camada HTTP; mudar tabela exige caçar SQL em rotas.
+- **Recommendation:** `SistemaRepository.contagens()` / `.resetar()` em `src/models/`, chamados por
+  `src/controllers/sistema_controller.py`; `admin/query` removida (BC-2). (T-04, T-05)
 
-### [HIGH] Estado global mutável (AP-09)
+### [HIGH] Acoplamento forte sem injeção de dependência (AP-08)
 
-- **File:** `database.py:4-11`
-- **Occurrences:** 3
-  - `database.py:4` — `db_connection = None` global de módulo
-  - `database.py:8` — `global db_connection` reatribuído em runtime
-  - `database.py:10` — `check_same_thread=False`: uma conexão compartilhada entre todas as threads do servidor
-- **Description:** Singleton de conexão sem isolamento por requisição.
-- **Impact:** Requisições concorrentes compartilham o mesmo estado de transação: o `commit()` de uma persiste a
-  escrita parcial de outra (agrava AP-12).
-- **Recommendation:** Conexão por requisição em `flask.g` com `teardown_appcontext`; schema/seed em função
-  de bootstrap chamada uma vez na factory. (T-06, T-13)
-
-### [HIGH] Fluxo multi-escrita sem transação (AP-12)
-
-- **File:** `models.py:133-169`
-- **Occurrences:** 2
-  - `models.py:139-146` × `models.py:163-166` — estoque lido e decrementado em momentos diferentes, sem lock (race: estoque negativo)
-  - `models.py:148-168` — insert do pedido, N inserts de itens e N updates de estoque sem `BEGIN`/`ROLLBACK`; exceção no meio deixa pedido sem itens na conexão compartilhada, que o próximo `commit()` de outra requisição persiste
-- **Description:** O checkout é uma sequência de statements soltos sobre uma conexão global.
-- **Impact:** Pedido gravado sem itens, ou estoque baixado sem pedido, sob falha ou concorrência.
-- **Recommendation:** Envolver o checkout em transação explícita (`with conn:` / `BEGIN IMMEDIATE`) com
-  rollback em erro; decremento condicional `UPDATE ... SET estoque = estoque - ? WHERE id = ? AND estoque >= ?`. (T-13)
+- **File:** `models.py:1`
+- **Occurrences:** 4
+  - `models.py:1`, `controllers.py:3`, `app.py:4` — `from database import get_db`: conexão global importada direto
+  - `controllers.py:208-210`, `:247-250` — notificação inline (`print`) sem ponto de substituição
+- **Description:** Cada módulo busca sua dependência no import global.
+- **Impact:** Testar controller exige banco real em `loja.db` do CWD; trocar o canal de notificação exige
+  editar o handler.
+- **Recommendation:** Repositórios recebem a conexão no construtor; controllers recebem repositórios e notificador
+  (factories em `src/infra/`); nenhum `from database import get_db` em models/controllers/views. (T-05)
 
 ### [MEDIUM] Duplicação de código (AP-17)
 
 - **File:** `models.py:12-21`
-- **Occurrences:** 6
-  - `models.py:12-21`, `31-40`, `304-313` — serialização de produto repetida 3×
-  - `models.py:79-86`, `95-102` — serialização de usuário repetida 2×
-  - `models.py:171-201` × `203-233` — funções idênticas exceto o `WHERE`
-  - `controllers.py:28-46` × `72-90` — bloco de validação copiado
-- **Description:** Mesma lógica reescrita em vários lugares.
-- **Impact:** A remoção de `senha` (AP-06) teria que ser feita em 2 lugares; o update já perdeu validações do create.
-- **Recommendation:** Serializers únicos por entidade em `views/serializers.py`; um método de listagem de
-  pedidos com filtro opcional; validator compartilhado. (T-04, T-12)
+- **Occurrences:** 5
+  - `models.py:12-21`, `models.py:31-40`, `models.py:304-313` — serialização de produto copiada 3x
+  - `models.py:79-86`, `models.py:95-102` — serialização de usuário 2x
+  - `models.py:171-201` vs `models.py:203-233` — `get_pedidos_usuario` e `get_todos_pedidos` idênticas exceto pelo `WHERE`
+  - `controllers.py:28-46` vs `controllers.py:72-90` — validação de produto copiada (e divergente, ver AP-16)
+  - `controllers.py:285` e `app.py:36` — versão `"1.0.0"` em dois lugares
+- **Description:** Mesmos blocos reescritos em cada função.
+- **Impact:** Campo novo em produto exige 3 edições; já há divergência entre create e update.
+- **Recommendation:** Um serializer por entidade em `src/views/serializers.py`, uma query de pedidos com filtro
+  opcional, um validator de produto, constante `VERSAO`. (T-04, T-12)
+
+### [MEDIUM] N+1 queries (AP-15)
+
+- **File:** `models.py:171-201`
+- **Occurrences:** 4
+  - `models.py:171-201` — `GET /pedidos/usuario/<id>` = 1 + N (itens por pedido) + M (nome por item) queries
+  - `models.py:203-233` — `GET /pedidos` = 1 + N + M
+  - `models.py:235-254` — relatório: 5 queries de agregação onde 1 `GROUP BY` resolve
+  - `models.py:155` — `criar_pedido` relê o preço de cada produto já lido em `:140`
+- **Description:** Query dentro de laço.
+- **Impact:** 100 pedidos de 3 itens = 401 queries por chamada de `GET /pedidos`.
+- **Recommendation:** Um `SELECT ... FROM itens_pedido JOIN produtos ... WHERE pedido_id IN (...)` agrupado em
+  memória; relatório com `SUM(CASE ...)` numa query; reaproveitar o preço lido. (T-08)
 
 ### [MEDIUM] Configuração ou middleware inseguro (AP-19)
 
 - **File:** `app.py:9`
 - **Occurrences:** 4
   - `app.py:9` — `CORS(app)` libera qualquer origem
-  - `app.py:88` — `host="0.0.0.0"` com debug
-  - `controllers.py:167-186` — `/login` sem limite de tentativas
-  - `models.py:7`, `75`, `206` — `SELECT *` sem paginação em coleções que crescem
-- **Description:** Defaults permissivos de rede e ausência de limites.
-- **Impact:** Qualquer site pode chamar a API pelo browser do usuário; força bruta no login sem freio.
-- **Recommendation:** Host/porta/debug via env (T-01, coberto por AP-01); origens de CORS via env
-  `CORS_ORIGINS` (BC-5, opcional). Rate limit e paginação ficam registrados como residual (exigem
-  dependência nova / mudam contrato). (T-01, T-09)
+  - `app.py:21` — `/login` sem rate limiting (força bruta)
+  - `models.py:7`, `models.py:75`, `models.py:206` — `SELECT *` sem paginação em coleções que crescem
+  - `controllers.py:269-274` — healthcheck faz `COUNT(*)` em 3 tabelas inteiras
+- **Description:** Defaults permissivos de middleware e consultas ilimitadas.
+- **Impact:** Qualquer site chama a API com o navegador da vítima; login sem limite de tentativas; listagem
+  cresce sem teto.
+- **Recommendation:** CORS com origens de `CORS_ORIGINS` (BC-6, opcional); rate limit em `/login` (BC-7,
+  opcional); paginação `limit/offset` (BC-8, opcional). Health mantém as contagens (contrato) via repositório.
+  (T-01, T-09)
 
-### [MEDIUM] N+1 queries (AP-15)
+### [MEDIUM] API deprecated em uso (AP-18)
 
-- **File:** `models.py:171-201`
-- **Occurrences:** 3
-  - `models.py:177-200` — `get_pedidos_usuario`: 1 + N (itens) + Σitens (nome do produto) queries
-  - `models.py:209-232` — `get_todos_pedidos`: idem — `GET /pedidos` = 1 + N + Σitens queries
-  - `models.py:239-254` — `relatorio_vendas`: 5 queries onde 1 agregação com `CASE` resolve
-- **Description:** Query dentro de laço para itens e nomes de produto.
-- **Impact:** `GET /pedidos` cresce linearmente em round-trips com o número de pedidos e itens.
-- **Recommendation:** Um `JOIN itens_pedido ⋈ produtos` com `IN (...)` por lote de pedidos; relatório em
-  uma query agregada. Chaves do JSON inalteradas. (T-08)
-
-### [LOW] Magic numbers e magic strings (AP-20)
-
-- **File:** `models.py:256-262`
-- **Occurrences:** 6
-  - `models.py:257-262` — faixas de desconto `10000/0.1`, `5000/0.05`, `1000/0.02`
-  - `controllers.py:52` — lista de categorias literal
-  - `controllers.py:242` — lista de status literal
-  - `models.py:150`, `247`, `250`, `253` — `'pendente'`, `'aprovado'`, `'cancelado'` literais
-  - `controllers.py:285` × `app.py:36` — versão `"1.0.0"` duplicada
-  - `controllers.py:286` — `"ambiente": "producao"` literal
-- **Description:** Valores de domínio sem nome.
-- **Impact:** Mudar a faixa de desconto ou adicionar um status exige caçar literais.
-- **Recommendation:** `models/constantes.py` com `CATEGORIAS_VALIDAS`, `STATUS_PEDIDO`, `FAIXAS_DESCONTO`, `VERSAO_API`. (T-12)
+- **File:** `controllers.py:8`
+- **Occurrences:** 9
+  - `controllers.py:8`, `:11`, `:57`, `:61`, `:106`, `:208`, `:219`, `:248`, `:250` — `"..." + str(x)` como estilo de formatação
+- **Description:** Concatenação com `str()` no lugar de f-string (as concatenações de SQL são tratadas no AP-02).
+- **Impact:** Ilegível e propenso a `TypeError` quando o operando não é string.
+- **Recommendation:** f-strings (ou `logging` com `%s`) — some junto com o T-11 dos `print`. (T-11)
 
 ### [LOW] Ruído de legibilidade (AP-21)
 
 - **File:** `controllers.py:8`
-- **Occurrences:** 5 categorias
-  - imports não usados: `models.py:2` (`sqlite3`), `database.py:2` (`os`)
-  - `print` como logging: `controllers.py:8`, `11`, `57`, `61`, `106`, `161`, `179`, `182`, `208-210`, `219`, `248`, `250`; `app.py:56`, `83-86`
-  - nomes `cursor2`/`cursor3`: `models.py:187`, `191`, `219`, `223`
-  - `id` sombreando builtin: `models.py:24`, `controllers.py:56`, `controllers.py:160`; `total = total + ...` em `models.py:146`; `not itens or len(itens) == 0` redundante em `controllers.py:200`
-  - concatenação `"..." + str(x)` em vez de f-string em todas as mensagens acima
-- **Description:** Higiene geral.
-- **Impact:** Ruído de log sem nível, sem timestamp; leitura mais lenta.
-- **Recommendation:** `logging` com logger por módulo; remover imports mortos; nomes descritivos; f-strings. (T-11, T-12)
+- **Occurrences:** 25
+  - `print` como logging (19x): `app.py:56`, `:83-86`; `controllers.py:8`, `:11`, `:57`, `:61`, `:106`, `:161`, `:179`, `:182`, `:208-210`, `:219`, `:248`, `:250` — `:161`, `:179`, `:182` gravam email (dado pessoal) no stdout
+  - imports não usados: `database.py:2` (`os`), `models.py:2` (`sqlite3`)
+  - nomes `cursor2`/`cursor3`: `models.py:187`, `:191`, `:219`, `:223`
+  - `id` sombreando builtin: `models.py:24`, `:54`, `:65`, `:89`; `controllers.py:14`, `:56`, `:64`, `:98`, `:136`, `:160`
+  - redundância `if not itens or len(itens) == 0`: `controllers.py:200`
+- **Recommendation:** `logging` no lugar de `print` (sem email), remover imports mortos, nomes descritivos. (T-11, T-12)
+
+### [LOW] Magic numbers e magic strings (AP-20)
+
+- **File:** `models.py:257-262`
+- **Occurrences:** 4
+  - `models.py:257-262` — faixas de desconto `10000/0.1`, `5000/0.05`, `1000/0.02` sem nome
+  - `models.py:150`, `:247`, `:250`, `:253`, `controllers.py:242` — status `'pendente'`, `'aprovado'`, `'cancelado'` literais
+  - `controllers.py:52` — categorias literais
+  - `controllers.py:285`, `app.py:36` — versão `"1.0.0"`
+- **Recommendation:** Constantes nomeadas em `src/models/constantes.py`. (T-12)
 
 ## APIs Deprecated
 
-Checagem executada: grep do catálogo Python (nenhum casamento), `python -W error::DeprecationWarning app.py`
-(boot limpo, nenhum warning) e `pip list --outdated` (Flask 3.1.1 → 3.1.3, flask-cors 5.0.1 → 6.0.5: atualizações,
-não deprecações).
+Checagens rodadas: tabela Python do catálogo (`datetime.utcnow`, `Model.query.get`, `before_first_request`,
+`flask.Markup/escape`, `werkzeug.urls`, `imp`, `distutils`, `hashlib.md5/sha1`, `asyncio.get_event_loop`), boot
+com `python -W error::DeprecationWarning app.py` (subiu sem warning) e `pip list --outdated`.
 
 | Obsoleto | Ocorrências | Equivalente moderno |
 |---|---|---|
-| `"a" + str(b)` como estilo | `controllers.py:8`, `57`, `106`, `208`, `248`, `250`; `models.py:143` (mensagens; as concatenações SQL entram no AP-02) | f-string (tratado em AP-21) |
+| `"a" + str(b)` como estilo | `controllers.py:8` … `:250` (9x) + concatenações SQL do AP-02 | f-string / `logging` |
+| `flask-cors 5.0.1` (desatualizado) | `requirements.txt:2` | `flask-cors 6.x` (major nova — não atualizado nesta refatoração) |
 
-Nenhuma API deprecated de runtime encontrada.
+Nenhuma outra API deprecated encontrada.
 
 ## Breaking changes propostos
 
-1. **BC-1 [obrigatório — fecha AP-05] — Autenticação por token.** Requisição anônima às 13 rotas não
-   públicas listadas no AP-05 passa de 200/201/400/404 para **401**; usuário comum em rota admin ou em
-   recurso de outro usuário → **403**. `POST /login` ganha a chave `token` (aditivo, não quebra).
-2. **BC-2 [obrigatório — fecha AP-05] — Remoção de `POST /admin/query`.** 200/400 → **404**.
-3. **BC-3 [obrigatório — fecha AP-06] — Chaves removidas.** `senha` sai de `GET /usuarios` e
-   `GET /usuarios/<id>`; `secret_key`, `db_path` e `debug` saem de `GET /health`. Mensagem de 500 em `erro` vira genérica (chave mantida).
-4. **BC-4 [obrigatório — fecha AP-16] — Validação mais estrita.** Entradas hoje aceitas ou que davam 500
-   passam a **400**: `preco`/`estoque` não numéricos, `preco_min`/`preco_max` inválidos, `quantidade` ≤ 0 ou
-   não inteira, `usuario_id` não inteiro, email sem formato, senha < 8 caracteres, update de produto com nome
-   curto/longo ou categoria inválida, body não-JSON em `/login` e `/pedidos/<id>/status`. Email duplicado → **409**.
-5. **BC-5 [opcional — AP-19] — CORS restrito.** Origens permitidas passam a vir de `CORS_ORIGINS`
-   (padrão: nenhuma origem cruzada). Recusado → CORS segue `*`, AP-19 fica residual.
+1. **BC-1 [obrigatório — fecha AP-05] — Autenticação por token.** `/login` passa a devolver `token`
+   (chave nova, aditiva). Rotas não públicas da matriz do AP-05 exigem `Authorization: Bearer <token>`:
+   anônimo `200/201/400/404 → 401`; usuário sem permissão `→ 403`. Rotas: `POST/PUT/DELETE /produtos*`,
+   `GET /usuarios`, `GET /usuarios/<id>`, `POST /pedidos`, `GET /pedidos`, `GET /pedidos/usuario/<id>`,
+   `PUT /pedidos/<id>/status`, `GET /relatorios/vendas`, `POST /admin/reset-db`.
+2. **BC-2 [obrigatório — fecha AP-05/AP-02] — `POST /admin/query` removida.** `200 → 404`.
+3. **BC-3 [obrigatório — fecha AP-06] — `senha` sai de `GET /usuarios` e `GET /usuarios/<id>`.** Status igual; chave removida.
+4. **BC-4 [obrigatório — fecha AP-06/AP-01] — `secret_key` e `db_path` saem de `GET /health`.** Status igual; chaves removidas. `debug` passa a refletir a config (default `false`).
+5. **BC-5 [obrigatório — fecha AP-16] — Entrada inválida passa a ser rejeitada.** `quantidade` ≤ 0/não inteira,
+   item sem `produto_id`, `usuario_id` inexistente: `201 → 400`; email duplicado, email sem formato, senha < 8:
+   `201 → 400`; `PUT /produtos/<id>` com nome fora de 2–200 ou categoria inválida: `200 → 400`; `preco`/`estoque`
+   não numéricos e `preco_min/max` inválidos: `500 → 400`; `PUT /pedidos/<inexistente>/status`: `200 → 404`;
+   `/login` sem body: `500 → 400`. Entrada válida: comportamento idêntico.
+6. **BC-6 [opcional — AP-19] — CORS restrito** às origens de `CORS_ORIGINS` (navegador de outra origem passa a ser bloqueado).
+7. **BC-7 [opcional — AP-19] — Rate limit em `/login`** (`429` após N tentativas/minuto; exige dependência nova `flask-limiter`).
+8. **BC-8 [opcional — AP-19] — Paginação** `limit/offset` em `GET /produtos`, `/usuarios`, `/pedidos` com limite default (lista longa passa a vir truncada).
 
 ## Baseline de comportamento
 
-36/36 requisições responderam (19/19 endpoints, zero 5xx), banco recriado do zero antes do smoke.
-Nenhuma rota excluída: `DELETE /produtos/10`, `POST /admin/query` e `POST /admin/reset-db` vão no fim do
-`rotas.tsv`, nessa ordem.
+31/31 requisições responderam (19/19 endpoints, 0 respostas 5xx). Excluídas do smoke: nenhuma —
+`DELETE /produtos/11` e `POST /admin/reset-db` rodam por último. Banco legado salvo em
+`.refactor-arch/db-legado/loja.db` antes do smoke.
 
 ```
 ================================
-Total: 18 findings
+Total: 19 findings
 ================================
 ```
 
@@ -359,24 +380,35 @@ Total: 18 findings
 |---|---|---|
 | CRITICAL | 6/6 | — |
 | HIGH | 7/7 | — |
-| MEDIUM | 2/3 | AP-19 — residual: CORS restrito (BC-5) e host/debug via env aplicados; rate limit no `/login` e paginação de `SELECT *` não implementados (exigem dependência nova / mudam o contrato) |
+| MEDIUM | 4/4 | — (nota: `flask-cors` segue em 5.0.1; a major 6.x não foi avaliada nesta refatoração) |
 | LOW | 2/2 | — |
 
-Breaking changes aplicados: BC-1, BC-2, BC-3, BC-4, BC-5. Recusados: nenhum.
-Smoke anônimo: 22/22 linhas de rotas protegidas → 401 (+2 linhas de `/admin/query` → 404, BC-2); 12/12 públicas = baseline.
-Smoke autenticado (admin): 34/36 = baseline; 2 divergências = `/admin/query` → 404 (BC-2).
-Matriz dono/alheio testada à mão com token de cliente: recurso próprio = baseline, alheio → 403 (`GET /usuarios/<id>`,
-`GET /pedidos/usuario/<id>`, `POST /pedidos`); toda rota admin → 403.
+Placar CRITICAL/HIGH impresso por `recommendations.sh`: 41/41 ações com prova, incluindo migração de senhas e
+índice `UNIQUE` executados sobre cópia do banco legado (`.refactor-arch/db-legado/loja.db`).
 
-Verificações adicionais em execução: bypass `' OR '1'='1` no login → 401; pedido com `quantidade:-5` → 400;
-checkout com falha no meio → 400 e nada persistido (estoque e pedidos inalterados); 10 pedidos concorrentes sobre
-estoque 8 → 8×201, 2×400, estoque final 0.
+Breaking changes aplicados: BC-1, BC-2, BC-3, BC-4, BC-5, BC-6, BC-7, BC-8. Recusados: nenhum.
+Smoke anônimo: 19/19 casos de rotas protegidas (11 endpoints) → 401; as 11 respostas públicas iguais ao baseline.
+Smoke autenticado (admin): 30/31 = baseline; a divergência é o BC-2 (`POST /admin/query` → 404).
+Cliente comum: 403 em toda rota admin e em recurso de outro usuário (`ap05-auth.sh`).
 
-Mudanças intencionais de corpo: `sucesso: false` adicionado a todo 4xx de domínio (aditivo); `token` no `/login`
-(aditivo); `senha` fora de `/usuarios*` e `secret_key`/`db_path`/`debug` fora de `/health` (BC-3); 500 com mensagem
-genérica `"Erro interno do servidor"`; update de produto agora aplica as mesmas validações do create (BC-4).
+Mudanças de comportamento intencionais além dos BCs: `PUT /produtos/<id>` passou a validar nome e categoria como
+o create (BC-5); respostas de erro ganharam a chave `sucesso: false` (aditiva); 500 responde mensagem genérica.
+O segredo `SECRET_KEY` antigo e a senha do admin do seed estão no histórico do git: **rotacione-os**.
 
-Itens mortos (AP-14): sem finding AP-14 — `dead-items.sh` não se aplica.
+Itens mortos (AP-14): sem finding AP-14 nesta auditoria.
 
-Ação pendente fora do código: a `SECRET_KEY` antiga e a senha `admin` do seed estavam no código e devem ser
-consideradas comprometidas. O valor novo vem do `.env` (não versionado).
+### Correção pós-revisão — AP-16, valores de borda
+
+A revisão encontrou partes do AP-16 ("números com tipo e faixa") que estavam abertas apesar do placar 7/7. Os checks
+anteriores só testavam exemplos escritos à mão:
+- `{"preco": NaN}`/`Infinity` → 201; o SQLite grava `NULL` e todo pedido com o produto dava 500 (`TypeError`);
+- inteiro > 2⁶³ em `usuario_id`, `preco`/`estoque`, `?offset` e em todo `<int:id>` de path (7 rotas) → 500
+  (`OverflowError: Python int too large to convert to SQLite INTEGER`);
+- `?preco_min=nan`/`inf` aceitos; `estoque` aceitava fração.
+
+Correção: `views/validators.py` exige número finito e `|v| ≤ INTEIRO_MAX` (2⁶³−1, `models/constantes.py`), `estoque`
+inteiro e query numérica finita; `views/converters.py` limita `<int:...>` a `INTEIRO_MAX` (fora da faixa → 404, como id
+inexistente). Entradas que antes davam 201/500 passam a dar 400/404 — escopo do BC-5.
+Prova: `scripts/edge-inputs.sh` (109 variantes sobre `rotas.tsv`, com token de admin) → 0 falhas, nenhum Traceback;
+nova linha AP-16 em `recomendacoes.tsv`; `recommendations.sh` → CRITICAL 6/6 | HIGH 7/7 (42/42 ações), com o check
+de contrato rodando o smoke na hora (admin 30/31 = baseline, divergência = BC-2).

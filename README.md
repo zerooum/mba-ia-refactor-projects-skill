@@ -246,7 +246,9 @@ refactor-arch/
 └── scripts/
     ├── smoke.sh                          # chama todas as rotas e grava o status de cada uma (SMOKE_HEADER opcional para credencial)
     ├── compare.sh                        # compara os .status de duas execuções do smoke, rota a rota
-    └── dead-items.sh                     # prova que cada item morto do AP-14 foi ligado a um consumidor ou removido
+    ├── dead-items.sh                     # prova que cada item morto do AP-14 foi ligado a um consumidor ou removido
+    ├── recommendations.sh                # roda uma prova por ação da Recommendation de cada CRITICAL/HIGH e dá o placar
+    └── edge-inputs.sh                    # envia NaN, Infinity, inteiro > 2^63 e fração em todo número das rotas
 ```
 
 **SKILL.md como roteiro, referências como conhecimento.** O `SKILL.md` diz *o que* fazer e em que ordem. O *como* fica nos arquivos de referência. Cada referência é lida só no início da fase que a usa.
@@ -330,6 +332,18 @@ Duas regras complementam essa correção:
 
 Na terceira execução do `task-manager-api`, `User.is_admin` é a única implementação da regra, chamada pelo guard de rota e pelos services de task e de usuário, e o `dead-items.sh` passa em 24/24 itens.
 
+**9. "Resolvido" com uma parte da Recommendation faltando.** Na quarta execução do `code-smells-project`, o AP-04 (senha em texto puro, CRITICAL) recomendava três ações: hash no cadastro e no seed, `check_password_hash` no login e **migração no boot** que re-hasheia as senhas antigas. As duas primeiras foram feitas, a terceira não, e o relatório declarou 6/6 CRITICAL resolvidos. Num `loja.db` já existente, as senhas continuavam em texto puro e os usuários antigos não conseguiam mais fazer login (`joao@email.com` / `123456` → 401). O smoke não percebeu porque recria o banco a cada passada, e o seed novo já grava com hash. Três falhas da skill permitiram isso: o playbook não tinha padrão de migração (e ainda dizia que texto puro "não é convertível", o que é falso: o valor guardado *é* a senha); a validação nunca rodava sobre dados legados; e nada obrigava conferir cada ação da Recommendation, só as ocorrências.
+**Solução:**
+- **T-10 → Senhas legadas.** Padrão antes/depois de migração no boot: detector pelo prefixo do formato da biblioteca (`scrypt:`/`pbkdf2:`, `$2b$`), re-hash numa transação, idempotente (hash não vira hash de hash). Para MD5/SHA1, envelopar ou re-hash no próximo login. Virou mínimo de qualidade da Fase 2: Recommendation que muda o formato de um dado persistido diz como as linhas existentes migram.
+- **Snapshot do banco legado.** Na Fase 1, antes do smoke, a skill salva o banco como a app original o deixou em `.refactor-arch/db-legado/`. Migração de dado só conta como provada sobre uma cópia desse snapshot: login com a credencial antiga, nenhuma linha fora do formato e segundo boot sem alteração.
+- **Recommendation parte a parte.** Na Fase 3.1 a skill escreve `.refactor-arch/recomendacoes.tsv`, uma linha por ação de cada CRITICAL/HIGH com o comando que a prova. O `scripts/recommendations.sh` roda cada linha, marca `FAIL` em ação sem prova ou com comando falhando, e o placar CRITICAL/HIGH do relatório passa a ser o que ele imprime. Rodado contra o código daquela execução, ele reprova o AP-04 com `login legado -> 401`.
+
+**10. Validação que testa só os exemplos escritos à mão.** Na quinta execução do `code-smells-project`, o `recommendations.sh` deu 41/41, mas a revisão achou partes do AP-16 (HIGH, "números com tipo e faixa") ainda abertas. `{"preco": NaN}` respondia 201: o SQLite grava `NULL`, e todo pedido com aquele produto passava a dar 500. Inteiros acima de 2⁶³ (`usuario_id`, `?offset`, `/produtos/99999999999999999999` e mais 6 rotas com `<int:id>`) davam 500 com `OverflowError`. `?preco_min=nan` era aceito, e `estoque` aceitava fração. O check do agente só testava `-5`, string e campo ausente. Encontrei também um segundo problema: o check de contrato comparava um `.refactor-arch/depois` gravado numa onda anterior, ou seja, provava um código que já não era o atual.
+**Solução:**
+- **T-09 → Valores de borda.** Número só é válido se for finito (`math.isfinite`) e estiver dentro da faixa gravável (`INTEIRO_MAX = 2**63 - 1`). Contagem e id são inteiros. `<int:...>` no path ganha teto (conversor do werkzeug com `max`, fora da faixa → 404). Inclui as equivalentes em Node (`Number.isFinite`, `Number.isSafeInteger`) e o aviso de que, no marshmallow, `Int` não tem teto.
+- **`scripts/edge-inputs.sh`.** Lê o `rotas.tsv` e, para cada número do body, da query e do path, envia `NaN`/`±Infinity` (tem que dar 4xx), `99999999999999999999` e `2.5` (não podem dar 5xx). 401/403 contam como falha, porque o guard respondeu antes da validação, e `Traceback` novo no log reprova a rodada. Todo AP-16 tem essa linha no `recomendacoes.tsv`. Contra o código daquela execução: 27 falhas em 109 variantes.
+- **A prova é gerada na hora.** Cada check do `recomendacoes.tsv` sobe a app e roda o smoke ou as requisições antes de comparar. Saída gravada em outra onda não conta.
+
 No estado final dos 3 projetos, todos os findings CRITICAL/HIGH estão fechados.
 
 ---
@@ -338,11 +352,11 @@ No estado final dos 3 projetos, todos os findings CRITICAL/HIGH estão fechados.
 
 ### Resumo das auditorias
 
-Relatórios completos em `reports/audit-project-{1,2,3}.md` (cópias de `<projeto>/reports/audit-<projeto>.md`). Números da terceira execução, com a skill corrigida pelos Desafios 7 e 8: projeto 3 em 2026-12-14, projetos 1 e 2 em 2026-12-15. A pasta da skill era a mesma nos 3 (`diff -r` vazio).
+Relatórios completos em `reports/audit-project-{1,2,3}.md` (cópias de `<projeto>/reports/audit-<projeto>.md`). Projetos 2 e 3: terceira execução, com a skill corrigida pelos Desafios 7 e 8 (projeto 3 em 2026-12-14, projeto 2 em 2026-12-15). Projeto 1: execução de 2026-12-18 com a skill corrigida pelo Desafio 9, mais a correção pós-revisão do Desafio 10 no mesmo dia. A pasta da skill era a mesma nos 3 (`diff -r` vazio).
 
 | Projeto | Stack detectada | Arquivos / LOC | Endpoints | CRITICAL | HIGH | MEDIUM | LOW | Total |
 |---|---|---|:-:|:-:|:-:|:-:|:-:|:-:|
-| `code-smells-project` | Python 3 + Flask 3.1.1 + `sqlite3` cru | 4 / 780 | 19 | 6 | 7 | 3 | 2 | **18** |
+| `code-smells-project` | Python 3 + Flask 3.1.1 + `sqlite3` cru | 4 / 780 | 19 | 6 | 7 | 4 | 2 | **19** |
 | `ecommerce-api-legacy` | Node.js 22 + Express 4.22.1 + `sqlite3` 5.1.7 | 3 / 180 | 3 | 5 | 9 | 3 | 2 | **19** |
 | `task-manager-api` | Python 3.12 + Flask 3.0.0 + Flask-SQLAlchemy 3.1.1 | 14 / 1158 | 22 | 4 | 5 | 5 | 2 | **16** |
 
@@ -352,15 +366,17 @@ Situação dos findings após a Fase 3:
 
 | Projeto | CRITICAL | HIGH | MEDIUM | LOW | Pendências |
 |---|:-:|:-:|:-:|:-:|---|
-| `code-smells-project` | 6/6 | 7/7 | 2/3 | 2/2 | AP-19 (MEDIUM): CORS restrito (BC-5) e host/debug via env aplicados; sem rate limit no `/login` nem paginação (exigem dependência nova ou mudam o contrato) |
+| `code-smells-project` | 6/6 | 7/7 | 4/4 | 2/2 | nenhuma: CORS restrito (BC-6), rate limit no `/login` (BC-7, `Flask-Limiter`) e paginação (BC-8) aplicados. CRITICAL/HIGH = placar do `recommendations.sh`, 42/42 ações com prova |
 | `ecommerce-api-legacy` | 5/5 | 9/9 | 2/3 | 2/2 | AP-19 (MEDIUM): relatório financeiro sem paginação (mudaria o contrato de um relatório agregado); headers, limite de body, porta via env e rate limit (BC-4) aplicados |
 | `task-manager-api` | 4/4 | 5/5 | 4/5 | 2/2 | AP-19 (MEDIUM): CORS `*` por padrão (configurável via `CORS_ORIGINS`), sem rate limit no `/login` nem paginação em `GET /tasks` |
 
-Os dois erros apontados na correção da primeira execução estão fechados:
+Os erros apontados nas correções anteriores estão fechados:
 - **AP-05 no projeto 1:** o `/login` emite token assinado; as 11 rotas sensíveis exigem credencial (admin, dono-ou-admin ou autenticado, conforme a matriz da T-16), e `POST /admin/query`, que executava SQL livre, foi **removida** (404).
 - **AP-16 no projeto 3:** senha com menos de 8 caracteres responde 400 no cadastro e na troca de senha.
+- **AP-04 no projeto 1 (Desafio 9):** `src/infra/schema.py` re-hasheia no boot as senhas legadas. Sobre a cópia do banco original, o boot registra `senhas legadas re-hasheadas: 3`, `joao@email.com` / `123456` responde 200 e o segundo boot não altera nenhuma linha.
+- **AP-16 no projeto 1 (Desafio 10):** `NaN`/`Infinity` → 400, inteiro > 2⁶³ no body ou na query → 400, no path → 404, `estoque` fracionário → 400. O `edge-inputs.sh` passa em 109/109 variantes, sem nenhum Traceback.
 
-Breaking changes aplicados: projeto 1 BC-1 a BC-5; projeto 2 BC-1 a BC-4; projeto 3 BC-1 a BC-7. Nenhum recusado.
+Breaking changes aplicados: projeto 1 BC-1 a BC-8; projeto 2 BC-1 a BC-4; projeto 3 BC-1 a BC-7. Nenhum recusado.
 
 ### Estrutura antes e depois
 
@@ -371,11 +387,13 @@ ANTES                         DEPOIS
 app.py          (88)          src/
 controllers.py  (292)         ├── app.py              # create_app (composition root) + entrypoint
 database.py     (86)          ├── config/settings.py
-models.py       (314)         ├── infra/              # database, schema, notificador, tokens (itsdangerous)
+models.py       (314)         ├── infra/              # database, schema (DDL + migrações de senha e UNIQUE + seed),
+                              │                       # notificador, tokens (itsdangerous)
                               ├── models/             # entidades + *_repository + constantes + errors
                               ├── controllers/        # pedido, produto, usuario, relatorio, sistema
-                              ├── views/              # *_routes (14-57 linhas) + serializers + validators
-                              └── middlewares/        # auth (token assinado + guards), error_handler
+                              ├── views/              # *_routes (15-44 linhas) + serializers + validators
+                              │                       # + converters (<int:id> com teto)
+                              └── middlewares/        # auth (token assinado + guards), error_handler, rate_limit
 ```
 
 **2. ecommerce-api-legacy** — God Class → camadas em `src/`
@@ -431,7 +449,7 @@ Legenda: `[x]` verificado · `[!]` verificado com ressalva.
 | Relatório segue o template definido nos arquivos de referência | [x] | [x] | [x] |
 | Cada finding tem arquivo e linhas exatos | [x] | [x] | [x] |
 | Findings ordenados por severidade (CRITICAL → LOW) | [x] | [x] | [x] |
-| Mínimo de 5 findings identificados | [x] 18 | [x] 19 | [x] 16 |
+| Mínimo de 5 findings identificados | [x] 19 | [x] 19 | [x] 16 |
 | Detecção de APIs deprecated incluída (se aplicável) | [x] nenhuma API de runtime; concatenação → f-string | [x] | [x] |
 | Skill pausa e pede confirmação antes da Fase 3 | [x] | [x] | [x] |
 | **Fase 3 — Refatoração** | | | |
@@ -443,40 +461,53 @@ Legenda: `[x]` verificado · `[!]` verificado com ressalva.
 | Error handling centralizado | [x] | [x] | [x] |
 | Entry point claro | [x] `python src/app.py` | [x] `npm start` → `src/app.js` | [x] `python src/app.py` |
 | Aplicação inicia sem erros | [x] | [x] | [x] |
-| Endpoints originais respondem corretamente | [x] 34/36 com token de admin + 2 intencionais (rota de SQL livre removida) | [x] 8/8 com token de admin | [x] 25/25 com token de admin |
-| Rotas sensíveis exigem credencial (sem token) | [x] 22 → 401, 2 → 404 | [x] 3 → 401 | [x] 21 → 401 |
+| Endpoints originais respondem corretamente | [x] 30/31 com token de admin + 1 intencional (rota de SQL livre removida) | [x] 8/8 com token de admin | [x] 25/25 com token de admin |
+| Rotas sensíveis exigem credencial (sem token) | [x] 19 → 401, 1 → 404 | [x] 3 → 401 | [x] 21 → 401 |
 | Itens mortos do AP-14 ligados ou removidos (`dead-items.sh`) | — sem finding AP-14 | [x] 6/6 | [x] 24/24 |
+| Cada ação da Recommendation CRITICAL/HIGH com prova (`recommendations.sh`) | [x] 42/42 | — skill anterior ao Desafio 9 | — skill anterior ao Desafio 9 |
+| Dado legado migrado sobre cópia do banco original | [x] senhas re-hasheadas, login antigo 200, `UNIQUE` em email | — não verificado (skill anterior ao Desafio 9) | [!] MD5 re-hasheado no login, verificado à mão (skill anterior ao Desafio 9) |
+| Entradas de borda rejeitadas (`edge-inputs.sh`) | [x] 109/109 | — skill anterior ao Desafio 10 | — skill anterior ao Desafio 10 |
 
-Checagens finais do `06-validacao.md`, rodadas nos 3 `src/`: nenhum segredo literal, nenhuma query concatenada, nenhum `except:`/`catch {}` vazio, nenhuma rota/controller acessando o banco e nenhum model usando objetos HTTP. O único resultado do grep de API deprecated é uma docstring em `task-manager-api/src/utils/helpers.py:26` que menciona `datetime.utcnow()`. O grep de SQL montado com f-string marca `code-smells-project/src/models/produto_repository.py:19`, mas a f-string só monta a lista de placeholders `?` (`IN (?, ?, ...)`): os valores vão como parâmetros.
+Checagens finais do `06-validacao.md`, rodadas nos 3 `src/`: nenhum segredo literal, nenhuma query concatenada, nenhum `except:`/`catch {}` vazio, nenhuma rota/controller acessando o banco e nenhum model usando objetos HTTP. O único resultado do grep de API deprecated é uma docstring em `task-manager-api/src/utils/helpers.py:26` que menciona `datetime.utcnow()`. O grep de SQL montado com f-string não acha nada no projeto 1: a busca por lista de ids usa `json_each(?)` com um único parâmetro.
 
 ### Logs das aplicações após a refatoração
 
-Projetos 1 e 2: validação independente de 2026-12-15, cada projeto numa cópia do working tree, com banco recriado a cada passada e a app iniciada **fora** da raiz do projeto. O smoke usa o `rotas.tsv` e o baseline gravados pela skill na Fase 1 e roda duas vezes: sem credencial e com o token de admin obtido no login (`SMOKE_HEADER`). A comparação é feita pelo `compare.sh`.
+Projeto 2: validação independente de 2026-12-15, numa cópia do working tree, com banco recriado a cada passada e a app iniciada **fora** da raiz do projeto. O smoke usa o `rotas.tsv` e o baseline gravados pela skill na Fase 1 e roda duas vezes: sem credencial e com o token de admin obtido no login (`SMOKE_HEADER`). A comparação é feita pelo `compare.sh`.
 
-**code-smells-project** — `python src/app.py`
+**code-smells-project** — `python src/app.py` (2026-12-18: smoke rodado na hora, depois da correção do Desafio 10; os checks sobem a app em porta e banco temporários, fora da raiz)
 
 ```
-INFO __main__: Servidor iniciado em http://127.0.0.1:5201
+INFO __main__: Servidor iniciado em http://127.0.0.1:5099
  * Debug mode: off
 
 # com token de admin
-DIFF 034-POST-admin-query: 200 -> 404          # BC-2: rota de SQL livre removida
-DIFF 035-POST-admin-query: 400 -> 404
-rotas: 36 | iguais: 34 | divergentes: 2
+DIFF 028-POST-admin-query: 200 -> 404          # BC-2: rota de SQL livre removida
+rotas: 31 | iguais: 30 | divergentes: 1
 
 # sem credencial
-DIFF 008-POST-produtos: 201 -> 401             # BC-1
-DIFF 015-GET-usuarios: 200 -> 401
-DIFF 023-POST-pedidos: 201 -> 401
-DIFF 029-PUT-pedidos-1-status: 200 -> 401
-DIFF 032-DELETE-produtos-10: 200 -> 401
-DIFF 034-POST-admin-query: 200 -> 404          # BC-2
-DIFF 036-POST-admin-reset-db: 200 -> 401
-...                                            # 24 divergências: 22 → 401 (BC-1) e 2 → 404 (BC-2)
-rotas: 36 | iguais: 12 | divergentes: 24       # iguais: as rotas públicas
+DIFF 008-POST-produtos: 400 -> 401             # BC-1
+DIFF 012-GET-usuarios: 200 -> 401
+DIFF 020-POST-pedidos: 201 -> 401
+DIFF 025-PUT-pedidos-1-status: 200 -> 401
+DIFF 028-POST-admin-query: 200 -> 404          # BC-2
+DIFF 031-POST-admin-reset-db: 200 -> 401
+...                                            # 20 divergências: 19 → 401 (BC-1) e 1 → 404 (BC-2)
+rotas: 31 | iguais: 11 | divergentes: 20       # iguais: as rotas públicas
+
+# boot sobre a cópia do banco legado (.refactor-arch/db-legado/loja.db)
+INFO infra.schema: senhas legadas re-hasheadas: 3
+POST /login joao@email.com / 123456 -> 200     # antes da correção do Desafio 9: 401
+
+# entradas de borda
+bash .claude/skills/refactor-arch/scripts/edge-inputs.sh
+variantes: 109 | falhas: 0                     # antes da correção do Desafio 10: 27 falhas
+
+# Recommendation parte a parte
+bash .claude/skills/refactor-arch/scripts/recommendations.sh
+CRITICAL: 6/6 | HIGH: 7/7                      # 42/42 ações
 ```
 
-Verificado em execução, com token de cliente: `GET /usuarios/<outro>` e `GET /pedidos/usuario/<outro>` → 403, os próprios → 200; `GET /usuarios`, `DELETE /produtos/1`, `PUT /pedidos/1/status` e `POST /admin/reset-db` → 403; `POST /pedidos` em nome de outro → 403, em nome próprio → 201. Também: cadastro com `"tipo":"admin"` cria cliente; token forjado → 401; `' OR '1'='1` no login → 401; senha de 4 caracteres → 400; `quantidade: -5` → 400; boot com `-W error::DeprecationWarning` sem erro.
+Verificado em execução, com token de cliente: recurso alheio → 403, o próprio → 200; toda rota de admin → 403 (`ap05-auth.sh`). Também: `' OR '1'='1` no login → 401; `quantidade: -5` → 400; `{"preco": NaN}` → 400; `GET /produtos/99999999999999999999` → 404; 13ª tentativa de login no mesmo minuto → 429 (BC-7).
 
 **ecommerce-api-legacy** — `node src/app.js`
 
@@ -542,6 +573,9 @@ Os 3 projetos sobem a partir de outro diretório, o que confirma que `.env` e ba
 - O smoke compara só status HTTP, então mudanças de corpo (chaves removidas, mensagens unificadas, 404 em JSON) foram verificadas por scripts auxiliares que a skill gerou na Fase 3 (`cmpbody.py`, `cmp-bodies.py`, `run-smoke.sh`). Esses scripts não fazem parte da skill.
 - O smoke cobre o que está no `rotas.tsv`, montado na Fase 1. Regras de autorização por dono (usuário comum em recurso alheio) e as BCs de validação que o `rotas.tsv` não exercita foram verificadas em execução com token de usuário comum, como a T-16 pede.
 - O smoke roda só como anônimo e como admin, então não prova sozinho a regra de dono. Por isso a validação da T-16 exige testar cada método de escrita (`PUT`/`PATCH`/`DELETE`) com um usuário comum em recurso alheio.
+- O smoke recria o banco a cada passada, então não vê dado legado: migração de formato (hash de senha, `UNIQUE`) só é provada sobre a cópia do snapshot da Fase 1 (Desafio 9).
+- O `rotas.tsv` tem um exemplo por rota. Entradas de borda ficam a cargo do `edge-inputs.sh`, que deriva as variantes do próprio `rotas.tsv` (Desafio 10). Ele não cobre regras de negócio que só aparecem com valores válidos, como `preco_max=0` ser ignorado na busca, comportamento que já existia no código original.
+- O token é stateless: continua valendo até expirar mesmo depois de `reset-db` ou de troca de papel. Fica registrado como decisão de design, não como finding.
 - Na primeira execução, itens que mudariam o contrato ficaram como residual — inclusive partes de findings CRITICAL/HIGH (AP-05 no projeto 1, AP-16 no projeto 3). A skill foi corrigida para não permitir isso (Desafio 7); residual agora só existe para MEDIUM/LOW.
 
 ---
@@ -657,7 +691,7 @@ O login acima é o do projeto 1. No projeto 2 é `POST /api/login` com `{"eml":"
 ```bash
 # Projeto 1
 curl -s localhost:5000/health
-# {"ambiente":"producao","counts":{...},"database":"connected","status":"ok","versao":"1.0.0"}   ← sem secret_key/db_path
+# {"ambiente":"producao","counts":{...},"database":"connected","debug":false,"status":"ok","versao":"1.0.0"}   ← sem secret_key/db_path
 curl -s -o /dev/null -w "%{http_code}\n" -X POST localhost:5000/admin/query \
   -H "Content-Type: application/json" -d '{"sql":"SELECT 1"}'
 # 404   ← rota de SQL livre removida
@@ -667,7 +701,12 @@ TOKEN=$(curl -s -X POST localhost:5000/login -H "Content-Type: application/json"
   -d '{"email":"admin@loja.com","senha":"<ADMIN_SEED_PASSWORD>"}' | python -c "import sys,json;print(json.load(sys.stdin)['token'])")
 curl -s -X POST localhost:5000/pedidos -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
   -d '{"usuario_id":1,"itens":[{"produto_id":1,"quantidade":-5}]}'
-# {"erro":"Quantidade deve ser inteiro maior que zero","sucesso":false}   ← antes: 201 e estoque aumentava
+# {"erro":"Quantidade deve ser um inteiro maior ou igual a 1","sucesso":false}   ← antes: 201 e estoque aumentava
+curl -s -X POST localhost:5000/produtos -H "Content-Type: application/json" -H "Authorization: Bearer $TOKEN" \
+  -d '{"nome":"Teste","preco":NaN,"estoque":1,"categoria":"geral"}'
+# {"erro":"Preço deve ser numérico","sucesso":false}   ← antes: 201, e o produto derrubava todo pedido com 500
+curl -s -o /dev/null -w "%{http_code}\n" localhost:5000/produtos/99999999999999999999
+# 404   ← antes: 500 (OverflowError no SQLite)
 
 # Projeto 2
 curl -s -X POST localhost:3000/api/checkout -H "Content-Type: application/json" \
@@ -713,4 +752,16 @@ cd ecommerce-api-legacy && bash .claude/skills/refactor-arch/scripts/dead-items.
 # itens: 6 | ok: 6 | falhas: 0
 cd ../task-manager-api && bash .claude/skills/refactor-arch/scripts/dead-items.sh
 # itens: 24 | ok: 24 | falhas: 0
+```
+
+**5. Recommendation parte a parte, dado legado e entradas de borda (projeto 1).** Dependem do `.refactor-arch/` gravado pela skill: `recomendacoes.tsv`, os checks em `checks/` e o snapshot `db-legado/loja.db`. Cada check sobe a app numa porta e num banco temporários, então não é preciso deixar a app no ar:
+
+```bash
+cd code-smells-project
+bash .refactor-arch/checks/ap04-migracao.sh     # banco legado: login antigo 200, tudo em hash, segundo boot idempotente
+# OK
+bash .refactor-arch/checks/ap16-bordas.sh       # edge-inputs.sh com token de admin sobre o rotas.tsv
+# variantes: 109 | falhas: 0
+bash .claude/skills/refactor-arch/scripts/recommendations.sh
+# CRITICAL: 6/6 | HIGH: 7/7
 ```
