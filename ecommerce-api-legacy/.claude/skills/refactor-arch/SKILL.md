@@ -60,6 +60,8 @@ Valem nas 3 fases. Se um raciocínio seu levar a violar uma delas, o raciocínio
 | "A regra de admin/status já está centralizada no service, então o AP-14 está resolvido" | Resolvido é o item listado ter consumidor ou sumir. Regra centralizada em outro lugar com o item ainda morto = duas implementações = não resolvido. |
 | "Hash no cadastro e no login está feito; a migração das senhas antigas é detalhe" | A migração está na Recommendation, então é ação do finding. Sem ela, o banco existente segue com senha em texto puro e todo usuário antigo perde o login: AP-04 **não resolvido** (T-10 → Senhas legadas). |
 | "O smoke passou, então o finding de dado está resolvido" | O smoke roda em banco recriado pelo seed novo. Mudança de formato de dado persistido só se prova sobre a cópia do banco legado da Fase 1 (`06-validacao.md` → Dado legado). |
+| "Testei `-5`, string e campo ausente; a validação está fechada" | Exemplo à mão prova o caso que você lembrou. `NaN`, `Infinity`, inteiro > 2⁶³ e id gigante no path passam em checagem só de tipo e viram 500. `scripts/edge-inputs.sh` sobre `rotas.tsv` é a prova (`06-validacao.md` → Entradas de borda). |
+| "O `compare.sh` do `.refactor-arch/depois` já estava verde" | Saída gravada em outra onda prova o código de outra onda. Cada check de `recomendacoes.tsv` gera a evidência na hora. |
 | "Conferi a Recommendation lendo o código" | Leitura não conta. Cada ação vira uma linha de `recomendacoes.tsv` com um comando que a prova; o placar CRITICAL/HIGH é o que `recommendations.sh` imprime. |
 | "O usuário pode recusar o BC, então já registro como residual" | BC obrigatório recusado no GATE não vira residual: a Fase 3 termina com o critério "Zero CRITICAL/HIGH" **falho**, e você diz isso. |
 
@@ -197,6 +199,7 @@ Siga `references/06-validacao.md`. Aprovação exige **todos**:
 - Nenhum segredo literal restante no código-fonte
 - Rotas sensíveis exigem credencial: smoke anônimo devolve 401/403 em cada rota do finding AP-05, smoke com credencial (`SMOKE_HEADER`) devolve o status do baseline (`06-validacao.md` → Smoke autenticado)
 - Itens mortos do AP-14: `scripts/dead-items.sh` sai com 0 — cada item `ativar` tem consumidor e nenhuma cópia da regra; cada item `remover` sumiu (`06-validacao.md` → Itens mortos)
+- Entradas de borda (se há AP-16): `scripts/edge-inputs.sh` com credencial de admin sai com 0 — nenhum `NaN`/`Infinity` aceito, nenhum 5xx (`06-validacao.md` → Entradas de borda)
 - Recommendation cumprida parte a parte: `scripts/recommendations.sh` sai com 0 — cada ação de cada CRITICAL/HIGH tem prova, inclusive migração de dado legado sobre a cópia de `.refactor-arch/db-legado/` (`06-validacao.md` → Recommendation parte a parte, Dado legado)
 - Zero finding CRITICAL ou HIGH remanescente — finding com parte das ocorrências **ou das ações da Recommendation** pendente **conta como remanescente**. O placar CRITICAL/HIGH de "Findings Resolved" é o que `recommendations.sh` imprimiu
 
@@ -221,6 +224,7 @@ CRITICAL: <n>/<n> | HIGH: <n>/<n> | MEDIUM: <n>/<n> | LOW: <n>/<n>
   [x|!] No hardcoded secrets in source
   [x|!] Sensitive routes require credentials (anon <n>/<n> → 401/403, authenticated <n>/<n> = baseline)
   [x|!] Dead items wired or removed (dead-items.sh: <n>/<n> OK | no AP-14 finding)
+  [x|!] Edge inputs rejected (edge-inputs.sh: <n>/<n> variants OK | no AP-16 finding)
   [x|!] Every CRITICAL/HIGH recommendation part proven (recommendations.sh: <n>/<n> parts OK, legacy DB checked)
   [x|!] Zero CRITICAL/HIGH findings remaining (partial = remaining)
 ================================

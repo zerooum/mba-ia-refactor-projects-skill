@@ -503,6 +503,56 @@ const schema = z.object({ eml: z.string().email(), c_id: z.number().int().positi
 router.post('/api/checkout', validate(schema), handler);
 ```
 
+### Valores de borda: tipo certo não basta
+
+`isinstance(v, (int, float))` aceita valores que passam no tipo e quebram depois. O `json.loads` do Python (e o
+`request.get_json()` do Flask) aceita `NaN`, `Infinity` e `-Infinity` fora do padrão JSON, e inteiro de qualquer
+tamanho. Exemplo real (code-smells-project, depois da refatoração):
+
+- `{"preco": NaN}` → `NaN < 0` é `False`, passa → SQLite grava `NULL` → todo pedido com o produto dá **500**
+  (`TypeError: NoneType * int`).
+- `{"usuario_id": 99999999999999999999}` ou `?offset=99999999999999999999` → **500**
+  (`OverflowError: Python int too large to convert to SQLite INTEGER`).
+- `{"estoque": 2.5}` → aceito num campo que é contagem.
+
+**Antes**
+```python
+def _eh_numero(v):  return isinstance(v, (int, float)) and not isinstance(v, bool)
+def _eh_inteiro(v): return isinstance(v, int) and not isinstance(v, bool)
+if not _eh_numero(dados["estoque"]): ...          # aceita 2.5, NaN, Infinity
+numero = int(request.args["offset"])              # aceita 10**20
+```
+
+**Depois**
+```python
+# views/validators.py
+import math
+
+INTEIRO_MAX = 2**63 - 1          # maior INTEGER do SQLite / BIGINT; Node: Number.MAX_SAFE_INTEGER
+
+def _eh_numero(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and abs(v) <= INTEIRO_MAX
+
+def _eh_inteiro(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool) and -INTEIRO_MAX <= v <= INTEIRO_MAX
+```
+```python
+# query param: mesma faixa; float("nan") e float("inf") também são aceitos por float()
+def _float_arg(nome):
+    valor = float(request.args[nome])                 # ValueError → 400
+    if not math.isfinite(valor): raise ValidationError(f"{nome} deve ser numérico")
+```
+```js
+// Node: Number.isFinite e Number.isSafeInteger (JSON.parse não aceita NaN, mas aceita 1e400 → Infinity)
+const ehNumero = (v) => typeof v === 'number' && Number.isFinite(v);
+const ehInteiro = (v) => Number.isSafeInteger(v);
+```
+
+- Campo que é contagem ou identificador (`estoque`, `quantidade`, `*_id`, `limit`, `offset`) é **inteiro**, não número.
+- Lib de schema: confira o comportamento em vez de presumir. No marshmallow 3, `fields.Float` rejeita NaN/infinito
+  por padrão (`allow_nan=False`), mas `fields.Int` não tem teto: dê `validate.Range(max=INTEIRO_MAX)` e `strict=True`.
+- Endurecer o tipo pode transformar 201 em 400 para entrada que era aceita: entra no BC de validação do AP-16.
+
 **Cuidados**
 - Validação de **formato** fica na View (é tradução de HTTP). Invariante de **domínio** fica no Model (T-04). As duas existem; não são redundantes.
 - Se o projeto já declara uma lib de validação no manifesto e não a usa, use-a — não instale outra.
@@ -510,7 +560,9 @@ router.post('/api/checkout', validate(schema), handler);
 - Autorização entra como decorator/middleware na mesma camada (`@require_auth`, `@require_role("admin")`), sem espalhar `if` pelos handlers. Emitir a credencial e classificar as rotas é a **T-16**.
 - **A mensagem de erro muda de formato.** Se o baseline registrava texto plano, isso é breaking change: registre.
 
-**Validar:** enviar tipo errado devolve 400, não 500; campo obrigatório ausente devolve 400.
+**Validar:** enviar tipo errado devolve 400, não 500; campo obrigatório ausente devolve 400; **cada campo numérico
+do body e da query** com `NaN`, `Infinity`, `-Infinity`, `99999999999999999999` e fração (onde o campo é inteiro)
+devolve 400, e o log não tem `Traceback` (`06-validacao.md` → Entradas de borda).
 
 ---
 

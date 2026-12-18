@@ -205,14 +205,21 @@ C no boot" = 3 linhas). Cada linha leva o comando que prova a ação:
 CRITICAL	AP-04	hash no cadastro e no seed	grep -qE "hash_senha\(" src/controllers/usuario_controller.py src/infra/schema.py
 CRITICAL	AP-04	check_password_hash no login	grep -q "check_password_hash" src/models/usuario.py
 CRITICAL	AP-04	migração no boot re-hasheia senhas legadas	bash .refactor-arch/checks/ap04-migracao.sh
-CRITICAL	AP-04	contrato HTTP inalterado	bash .claude/skills/refactor-arch/scripts/compare.sh .refactor-arch/baseline .refactor-arch/depois
+CRITICAL	AP-04	contrato HTTP inalterado	bash .refactor-arch/checks/contrato.sh      # sobe a app, roda o smoke agora, compara
+HIGH	AP-16	números finitos e na faixa em body/query/path	bash .refactor-arch/checks/ap16-bordas.sh
 CRITICAL	AP-05	/admin/query removido	! grep -rq "admin/query" src
 ```
 
 - `VERIFICACAO` roda a partir da raiz do projeto; exit 0 = ação cumprida. `-` ou vazio = **sem prova = FAIL**.
+- **A prova é gerada na hora.** Comando que só lê saída gravada antes (`compare.sh` sobre um `.refactor-arch/depois`
+  de outra onda, log antigo) prova o estado de quando aquilo foi gravado, não o código atual. O check sobe a app,
+  roda o smoke/requisição e então compara.
 - Ação sobre **código** (função usada, rota removida, query parametrizada): `grep`/`rg` basta.
 - Ação sobre **comportamento ou dado** (migração, transação, rollback, login, concorrência): o comando **executa** —
   script em `.refactor-arch/checks/`. Grep do nome da função não prova que a migração roda, nem que roda no banco certo.
+- Ação sobre **validação de entrada** (AP-16, T-09): além dos exemplos escolhidos à mão (`-5`, string, campo
+  ausente), a linha `scripts/edge-inputs.sh` é obrigatória (§ Entradas de borda). Exemplo à mão prova o caso que
+  você lembrou; o script prova todo número de todas as rotas.
 - O TSV espelha a Recommendation do relatório. Não omita ação, não junte duas numa linha só para uma prova cobrir a
   outra, não afrouxe o comando para passar. Se a ação mudou, a mudança vai para "Decisões" com o motivo.
 
@@ -271,6 +278,33 @@ Adapte nomes (variável do caminho do banco, tabela, coluna, credencial do seed 
 `$2b$` para bcrypt, `$argon2` para argon2). A credencial vem do seed **original** — é ela que um usuário real teria.
 Sem a migração, o passo 1 responde 401 e o passo 2 conta as linhas em texto puro: o finding fica não resolvido.
 
+### Entradas de borda
+
+Validação que confere só o tipo (`isinstance(v, (int, float))`) passa nos exemplos à mão e quebra nas bordas.
+Exemplo real, depois de uma Fase 3 com AP-16 "resolvido": `{"preco": NaN}` → 201 e o produto derruba todo pedido com
+500; `/produtos/99999999999999999999` e `{"usuario_id": 99999999999999999999}` → 500 (`OverflowError` no SQLite);
+`?preco_min=nan` aceito. Correção: T-09 → Valores de borda.
+
+`scripts/edge-inputs.sh` lê `rotas.tsv` e, para **cada valor numérico** do body JSON, da query string e de cada
+segmento numérico do path, envia `NaN`/`Infinity`/`-Infinity` (tem que dar 4xx), `99999999999999999999` e `2.5` no
+lugar de inteiro (não podem dar 5xx). 401/403 contam como falha: o guard respondeu antes da validação, então rode com
+credencial de admin, contra banco descartável (variante aceita grava dado):
+
+```bash
+#!/usr/bin/env bash
+# .refactor-arch/checks/ap16-bordas.sh
+set -u; source "$(dirname "$0")/lib.sh"; usar_banco novo
+# lib.sh é helper seu em .refactor-arch/checks/: subir/token/URL/TMP com porta e banco temporários,
+# o mesmo boot do check de dado legado acima
+subir || exit 1
+T=$(token admin@loja.com "$ADMIN_PW")
+BASE_URL="$URL" SMOKE_HEADER="Authorization: Bearer $T" BOOT_LOG="$TMP/boot.log" \
+  bash .claude/skills/refactor-arch/scripts/edge-inputs.sh
+```
+
+Com `BOOT_LOG`, o script também reprova `Traceback` novo no log durante a rodada. Todo finding AP-16 (ou outro
+CRITICAL/HIGH cuja Recommendation fala de validação de entrada) tem essa linha no `recomendacoes.tsv`.
+
 ### Itens mortos (AP-14)
 
 Cruzar "no olho" não basta para AP-14: o item morto continua no arquivo, a regra é reescrita em outra camada, e a leitura do relatório conclui que foi "ativado". Prove com o script.
@@ -306,7 +340,7 @@ Toda linha do finding AP-14 entra no TSV, inclusive dependências: item verifica
 
 Qualquer `FAIL` deixa o AP-14 **não resolvido**. Não ajuste o TSV para o script passar (trocar `ativar` por `remover` sem apagar o código, afrouxar o padrão): o TSV espelha a Recommendation do relatório; se o destino mudou, a mudança vai para "Decisões" com o motivo.
 
-Todos vazios + `dead-items.sh` OK + `recommendations.sh` OK + smoke verde = Fase 3 aprovada.
+Todos vazios + `dead-items.sh` OK + `recommendations.sh` OK (inclui `edge-inputs.sh` quando há AP-16) + smoke verde = Fase 3 aprovada.
 
 ---
 

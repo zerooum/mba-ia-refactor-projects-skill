@@ -243,6 +243,7 @@ rg -n "int\(|float\(|parseInt|Number\(" --glob '*rout*' --glob '*controller*'
 
 Sinais: `preco < 0` sem checar tipo (`TypeError` → 500 se vier string); `int(query_param)` sem `try`; email validado com regex frouxo ou não validado; ausência de `UNIQUE` no schema e ausência de checagem de duplicidade; política de senha de 4 caracteres; create valida tamanho do nome e update não.
 **Compare create e update lado a lado** — divergência é o caso mais comum e o mais difícil de ver por grep.
+Checagem de tipo sem faixa também é sinal: número aceito sem `isfinite` (NaN/Infinity passam em `< 0`), inteiro sem teto (overflow no banco → 500), `<int:id>` no path sem limite, contagem aceitando fração. A Recommendation cobre body, query **e** path.
 Quando o finding é HIGH (promovido ou não), **cada sinal listado nas ocorrências faz parte do fechamento** — política de senha curta, email sem formato, duplicidade sem checagem. Tudo que foi citado como ocorrência fecha na Fase 3.
 → **T-09** (formato e tipo) + **T-10** (política de senha)
 

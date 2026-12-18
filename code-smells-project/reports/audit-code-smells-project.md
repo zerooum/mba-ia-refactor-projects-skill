@@ -373,3 +373,42 @@ Nenhuma outra API deprecated encontrada.
 Total: 19 findings
 ================================
 ```
+
+## Resultado da refatoração (Fase 3)
+
+| Severidade | Resolvidos | Não resolvidos |
+|---|---|---|
+| CRITICAL | 6/6 | — |
+| HIGH | 7/7 | — |
+| MEDIUM | 4/4 | — (nota: `flask-cors` segue em 5.0.1; a major 6.x não foi avaliada nesta refatoração) |
+| LOW | 2/2 | — |
+
+Placar CRITICAL/HIGH impresso por `recommendations.sh`: 41/41 ações com prova, incluindo migração de senhas e
+índice `UNIQUE` executados sobre cópia do banco legado (`.refactor-arch/db-legado/loja.db`).
+
+Breaking changes aplicados: BC-1, BC-2, BC-3, BC-4, BC-5, BC-6, BC-7, BC-8. Recusados: nenhum.
+Smoke anônimo: 19/19 casos de rotas protegidas (11 endpoints) → 401; as 11 respostas públicas iguais ao baseline.
+Smoke autenticado (admin): 30/31 = baseline; a divergência é o BC-2 (`POST /admin/query` → 404).
+Cliente comum: 403 em toda rota admin e em recurso de outro usuário (`ap05-auth.sh`).
+
+Mudanças de comportamento intencionais além dos BCs: `PUT /produtos/<id>` passou a validar nome e categoria como
+o create (BC-5); respostas de erro ganharam a chave `sucesso: false` (aditiva); 500 responde mensagem genérica.
+O segredo `SECRET_KEY` antigo e a senha do admin do seed estão no histórico do git: **rotacione-os**.
+
+Itens mortos (AP-14): sem finding AP-14 nesta auditoria.
+
+### Correção pós-revisão — AP-16, valores de borda
+
+A revisão encontrou partes do AP-16 ("números com tipo e faixa") que estavam abertas apesar do placar 7/7. Os checks
+anteriores só testavam exemplos escritos à mão:
+- `{"preco": NaN}`/`Infinity` → 201; o SQLite grava `NULL` e todo pedido com o produto dava 500 (`TypeError`);
+- inteiro > 2⁶³ em `usuario_id`, `preco`/`estoque`, `?offset` e em todo `<int:id>` de path (7 rotas) → 500
+  (`OverflowError: Python int too large to convert to SQLite INTEGER`);
+- `?preco_min=nan`/`inf` aceitos; `estoque` aceitava fração.
+
+Correção: `views/validators.py` exige número finito e `|v| ≤ INTEIRO_MAX` (2⁶³−1, `models/constantes.py`), `estoque`
+inteiro e query numérica finita; `views/converters.py` limita `<int:...>` a `INTEIRO_MAX` (fora da faixa → 404, como id
+inexistente). Entradas que antes davam 201/500 passam a dar 400/404 — escopo do BC-5.
+Prova: `scripts/edge-inputs.sh` (109 variantes sobre `rotas.tsv`, com token de admin) → 0 falhas, nenhum Traceback;
+nova linha AP-16 em `recomendacoes.tsv`; `recommendations.sh` → CRITICAL 6/6 | HIGH 7/7 (42/42 ações), com o check
+de contrato rodando o smoke na hora (admin 30/31 = baseline, divergência = BC-2).
